@@ -48,11 +48,11 @@
 | --- | --- | --- |
 | `odplatform.common` | 已有 | 路径、文件 IO、日志、错误、命名、性能计时、运行记录、Registry |
 | `odplatform.reset` | 已有 | 清理计划、回收区、恢复、历史；保护原始数据与配置 |
-| `odplatform.data.convert` | 已有（D2 未收口） | LabelMe/VOC/YOLO 读取器与写出器；COCO 支持待补 |
+| `odplatform.data.convert` | 已有（D2 已收口） | LabelMe/VOC/YOLO/COCO 读取器与 YOLO/COCO/VOC 写出器 |
 | `odplatform.cli` | 已有 | `odp` 单一命令入口；后续加 data/train/eval/infer/web 等子命令 |
 | `src/odplatform/data/core` | 已有 | Sample/Box/Obj 统一表示、配置、图像/任务工具 |
 
-> 阶段 1 先补 D2 COCO 缺口与盲文数据读取器，再进入划分/训练；具体以 [data.md](data.md) 为准。
+> D2 的 COCO 读写已于 2026-12-28 补齐；下一步是 DSBI/Angelina 盲文数据读取器，再进入划分/训练；具体以 [data.md](data.md) 为准。
 
 ### 3.2 盲文领域模块（新增，规划）
 

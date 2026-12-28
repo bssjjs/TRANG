@@ -7,7 +7,7 @@
 | 阶段 | 状态 | 说明 |
 | --- | --- | --- |
 | 0 备份、清理、文档骨架、环境基线 | 已完成 | 迁移、备份、新文档、CUDA/依赖、YOLO 权重、Web 构建、基线测试与首提交均已完成 |
-| 1 数据接入、划分与质检 | 未开始 | D2 COCO、DSBI/Angelina 读取、D3/D4 |
+| 1 数据接入、划分与质检 | 进行中 | D2 COCO 已完成；DSBI/Angelina 读取、D3/D4 待做 |
 | 2 YOLO 训练与对比 | 未开始 | YOLO11n/YOLO26n、评估与选优 |
 | 3 D5–D8 平台链路 | 未开始 | 训练归档、评估阈值、导出、推理 |
 | 4 后端/数据库/权限/中文 | 未开始 | FastAPI、SQLite、RBAC、预处理/解码/中文/教材 |
@@ -87,3 +87,36 @@ uv run pytest -q               →  344 passed, 3 skipped in 16.32s
 ## 后续阶段
 
 阶段 1 及以后在完成后逐项追加：目标、改动文件、命令、结果、遗留问题。
+
+## 阶段 1：数据接入、划分与质检
+
+### 1.1 D2 COCO 读写补齐（2026-12-28）
+
+- 目标：补上 D2 数据转换的 COCO 缺口，让 LabelMe、VOC、YOLO、COCO 四种格式读写一致，恢复被临时弱化的四格式验收测试。
+- 新增：
+  - `src/odplatform/data/convert/readers/coco.py`：COCO 读取器（注册名 `coco`）。
+  - `src/odplatform/data/convert/writers/coco.py`：COCO 写出器（注册名 `coco`）。
+  - `tests/data/test_coco.py`：COCO 读取、写出、摆法、EXIF、错误提示和转换命令路径测试。
+- 修改：
+  - `tests/data/test_labelme.py`：恢复为原 D2 验收测试 `test_four_formats_give_the_same_samples`，写 `voc/coco/yolo`、读 `voc/coco/yolo/labelme`。
+- 读取器行为：
+  - 标准 `images/` + `annotations.json`、Roboflow `train/_annotations.coco.json`、官方 `train2017/` + `annotations/instances_train2017.json`，以及外面多套一层文件夹；train/valid 同名文件按各自 JSON 所在目录配对。
+  - `bbox` 按左上角 + 宽高读成 `Box`；`iscrowd` 读成 `crowd`；`segmentation` 的多边形读成 `polygons`（RLE 字典暂只保留框并告警）；`keypoints` 读成 `(x, y, v)`。
+  - 图片条目声明的 `width`/`height` 与图片方向不一致时按 EXIF 变换并校验；对不上报 `AnnotationError`。
+  - JSON 里列了但无标注 → `no_objects`；未被任何 JSON 提到的图片按 `missing_label` 解释（默认 `unlabeled`）。
+  - 两份 JSON 类别表不一致、两份标注争同一张图、`file_name` 找不到/重名歧义、`category_id` 不在表里、bbox / 轮廓 / 关键点不合法，均报 `AnnotationError` 并带文件名。
+- 写出器行为：
+  - 图片硬链接到 `images/`；全部图片条目、标注和 `categories` 写进 `annotations.json`；类别按配置顺序从 1 编号。
+  - 无目标图保留图片条目、不写标注；未标注图只复制图片、不写进 JSON。
+  - `segmentation`、`keypoints`、`num_keypoints`、`iscrowd` 正常写出；COCO 装不下的 `difficult` 丢弃并在 notes 中告知数量。
+- 验证命令与结果：
+
+```text
+uv run ruff format            →  93 files left unchanged
+uv run ruff check             →  All checks passed!
+uv run pytest -q              →  377 passed, 3 skipped in 15.11s
+uv run pytest tests/data -q   →  177 passed in 2.45s
+```
+
+- 另外核对阶段 0：重跑 `uv lock --check`、`uv sync --locked --offline`、ruff、pytest、Web 构建、CUDA、权重 SHA-256 与备份校验和均通过；检查时发现 `CLAUDE.md` 被外部删除，已从首次提交恢复（内容为 `@AGENTS.md`）。
+- 遗留：COCO 的 RLE 轮廓暂未解码成多边形（只保留框并告警）；阶段 1 后续的 DSBI/Angelina 读取、D3 划分、D4 质检尚未开始。

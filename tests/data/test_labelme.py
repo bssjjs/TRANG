@@ -1,4 +1,4 @@
-"""LabelMe 读取器：矩形、多边形、几种摆法、出错时的提示；三种格式读进来完全一样。"""
+"""LabelMe 读取器：矩形、多边形、几种摆法、出错时的提示；四种格式读进来完全一样。"""
 
 import json
 import logging
@@ -74,14 +74,14 @@ def test_labelme_layouts(tmp_path, lay_out, label):
     assert all(s.objects == (Obj("a", Box(1, 1, 5, 5)),) for s in samples)
 
 
-def test_three_formats_give_the_same_samples(tmp_path, make_image):
-    """同一张图的同一份标注，用三种格式写出来，读成统一表示后完全相同（样本身份、坐标都一样）。"""
+def test_four_formats_give_the_same_samples(tmp_path, make_image):
+    """同一张图的同一份标注，用四种格式写出来，读成统一表示后完全相同（样本身份、坐标都一样）。"""
     make_image(tmp_path / "raw" / "site01" / "a.jpg", size=(64, 48))
     sample = Sample("site01/a.jpg", 64, 48, "labeled", (Obj("helmet", Box(10, 6, 30, 20)),))
-    for fmt in ("voc", "yolo"):
+    for fmt in ("voc", "coco", "yolo"):
         WRITERS.get(fmt)([sample], tmp_path / fmt, classes=("helmet",), images=tmp_path / "raw")
     make_image(tmp_path / "labelme" / "site01" / "a.jpg", size=(64, 48))
     text = labelme(64, 48, ("helmet", [[10, 6], [30, 20]], "rectangle"))
     (tmp_path / "labelme" / "site01" / "a.json").write_text(text, encoding="utf-8")
-    for fmt in ("voc", "yolo", "labelme"):
+    for fmt in ("voc", "coco", "yolo", "labelme"):
         assert READERS.get(fmt)(tmp_path / fmt).samples == [sample]
