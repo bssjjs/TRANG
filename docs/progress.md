@@ -7,7 +7,7 @@
 | 阶段 | 状态 | 说明 |
 | --- | --- | --- |
 | 0 备份、清理、文档骨架、环境基线 | 已完成 | 迁移、备份、新文档、CUDA/依赖、YOLO 权重、Web 构建、基线测试与首提交均已完成 |
-| 1 数据接入、划分与质检 | 进行中 | D2 COCO 已完成；DSBI/Angelina 读取、D3/D4 待做 |
+| 1 数据接入、划分与质检 | 进行中 | D2 COCO、DSBI/Angelina 读取与 YOLO 转换已完成；D3 划分、D4 质检待做 |
 | 2 YOLO 训练与对比 | 未开始 | YOLO11n/YOLO26n、评估与选优 |
 | 3 D5–D8 平台链路 | 未开始 | 训练归档、评估阈值、导出、推理 |
 | 4 后端/数据库/权限/中文 | 未开始 | FastAPI、SQLite、RBAC、预处理/解码/中文/教材 |
@@ -120,3 +120,46 @@ uv run pytest tests/data -q   →  177 passed in 2.45s
 
 - 另外核对阶段 0：重跑 `uv lock --check`、`uv sync --locked --offline`、ruff、pytest、Web 构建、CUDA、权重 SHA-256 与备份校验和均通过；检查时发现 `CLAUDE.md` 被外部删除，已从首次提交恢复（内容为 `@AGENTS.md`）。
 - 遗留：COCO 的 RLE 轮廓暂未解码成多边形（只保留框并告警）；阶段 1 后续的 DSBI/Angelina 读取、D3 划分、D4 质检尚未开始。
+
+### 1.2 DSBI / Angelina 读取与 YOLO 转换（2026-12-29，阶段 1 第 2–4 步）
+
+- 目标：把两份盲文数据接入统一 `Sample`/`Box` 表示，统一成 b01–b63 的 YOLO 检测数据集，并保留可追溯信息。
+- 新增：
+  - `src/odplatform/data/core/braille.py`：六点位顺序（点 1–6 位权 1/2/4/8/16/32）、`BRAILLE_CLASSES`、`mask_from_dots`、`dots_of`、`class_name`、`class_mask`。
+  - `src/odplatform/data/convert/readers/dsbi.py`（注册名 `dsbi`）：只读 `+recto`/`+verso` 侧面图；按网格线与行列生成框；跳过全 0 点位；保留书、页码、面、倾斜角、网格与空标注数等追溯字段；坏标注带文件与行号报错。
+  - `src/odplatform/data/convert/readers/angelina.py`（注册名 `angelina`）：CSV（主）与 LabelMe JSON（仅 JSON 时；兼容 UTF-8/cp1251）读取；CSV 归一化坐标反算；JSON 按声明尺寸做 EXIF 方向校正；支持 `~点号串`、`b01–b63` 及上游俄文/英文/符号标签与同义写法；歧义标签报错。
+  - `tests/data/test_braille.py`、`tests/data/test_dsbi.py`、`tests/data/test_angelina.py`：点位/类别换算、两份读取器正常与错误路径、CSV/JSON、EXIF、追溯信息与转换服务写入。
+- 修改：
+  - `src/odplatform/data/core/model.py`：`SourceData` 增加可选的 `provenance`（样本身份 → 追溯字典）。
+  - `src/odplatform/data/convert/service.py`：读取器提供 `provenance` 时，转换时写出 `data/processed/<数据集>/provenance.jsonl`。
+- 数据与配置：
+  - `data/raw/dsbi/` 复制自原始 DSBI `data/`（572 文件，约 0.36 GB）；`data/raw/angelina/` 复制四个组 books/handwritten/not_braille/uploaded（1008 文件，约 74 MB）；两张原始数据集仍留在 `../毕设需要/` 未改。
+  - `configs/datasets/dsbi.yaml`、`configs/datasets/angelina.yaml`：63 类统一为 b01–b63 顺序（b01→0，…，b63→62），`missing_label: unlabeled`，默认 `detect`；Angelina 实际只出现 62 类（缺 b41）。
+- 真实数据结果：
+  - DSBI：228 样本（220 已标注、8 无目标、0 未标注），91,255 个目标，63 类全部出现；`provenance.jsonl` 228 行。`Massage/M+1+recto.jpg` 第 4 行第 9 列点位 `110110` → b27，框 `(448, 291, 471, 337)`，与图像裁剪核对一致。
+  - Angelina：334 样本（290 已标注、44 无目标、0 未标注；其中 not_braille 44 张为空标注），85,263 个目标，62 类（缺 b41）；`provenance.jsonl` 334 行。CSV 与 JSON 抽查 books 前 20 张共 3561 个框类别完全一致、坐标差 ≤1 像素。
+- 命令与结果：
+
+```text
+uv run odp init
+uv run odp data new dsbi --format dsbi
+uv run odp data new angelina --format angelina
+uv run odp data convert dsbi --to yolo
+uv run odp data convert angelina --to yolo
+```
+
+- 产物：`data/processed/dsbi/` 与 `data/processed/angelina/` 下各有 `manifest.jsonl`、`provenance.jsonl`、`convert/yolo/images/`、`convert/yolo/labels/`、`convert/yolo/classes.txt`（63 行）；DSBI 的 YOLO 标签 91,255 行、Angelina 85,263 行，行数与清单目标数一致，类别编号均在 0–62；清单与追溯 id 顺序一致。
+- 运行记录：`runs/dsbi/data/20261229-104622-8124/`、`runs/angelina/data/20261229-104624-7962/`。
+- 检查结果：
+
+```text
+uv run ruff format            →  99 files left unchanged（提交前检查）
+uv run ruff check             →  All checks passed!
+uv run pytest tests/data/test_braille.py tests/data/test_dsbi.py tests/data/test_angelina.py -q
+                               →  79 passed in 0.51s
+uv run pytest -q              →  456 passed, 3 skipped in 15.74s
+```
+
+- 说明：3 个 skip 仍是 Windows 创建软链接权限相关；本阶段测试连跑的 79 个均为新增读取器/点位测试。
+- 文档：`docs/design/data.md` 已更新接入实现、数据布局、追溯与审计结果；`README.md` 同步当前阶段状态。
+- 遗留与下一步：官方 split 尚未并入配置/清单、YOLO 输出尚无带路径的 `data.yaml`；下一步做阶段 1 第 5 步 D3 划分（保留 DSBI 官方 test，训练/验证按书/页分组，Angelina 按官方划分）与第 6 步 D4 质检。

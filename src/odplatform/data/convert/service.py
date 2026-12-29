@@ -14,7 +14,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from odplatform.common.errors import ConfigError
-from odplatform.common.fileio import atomic_write_text, link_or_copy, replace_dir
+from odplatform.common.fileio import atomic_write_text, link_or_copy, replace_dir, write_jsonl
 from odplatform.common.paths import (
     dataset_config_path,
     get_workspace,
@@ -28,6 +28,8 @@ from odplatform.data.core.model import STATUSES, SourceData
 from odplatform.data.core.tasks import TASK_TEXT, guess_task
 
 logger = logging.getLogger(__name__)
+PROVENANCE = "provenance.jsonl"
+"""来源追溯文件名；读取器提供追溯信息时与样本清单一起写在 data/processed/<数据集>/ 下。"""
 
 
 @dataclass(frozen=True)
@@ -42,6 +44,7 @@ class ConvertResult:
         manifest: 样本清单的路径。
         output: 目标格式的输出目录。
         notes: 写出时丢弃了哪些信息的说明。
+        provenance: 来源追溯清单的路径；读取器没有提供追溯信息时为 None。
     """
 
     source_format: str
@@ -51,6 +54,7 @@ class ConvertResult:
     manifest: Path
     output: Path
     notes: list[str]
+    provenance: Path | None = None
 
     @property
     def samples(self) -> int:
@@ -119,6 +123,15 @@ def convert_dataset(cfg: DatasetConfig, target: str) -> ConvertResult:
     root = processed_dir(cfg.name)
     manifest = root / MANIFEST
     write_manifest(manifest, source.samples)
+    provenance: Path | None = None
+    if source.provenance:
+        provenance = root / PROVENANCE
+        rows = [
+            {"id": sample.id, **source.provenance[sample.id]}
+            for sample in source.samples
+            if sample.id in source.provenance
+        ]
+        write_jsonl(provenance, rows)
 
     output = root / "convert" / target
     tmp = output.with_name(f".{target}.tmp")  # 先写进临时目录，写完再整体替换旧的输出
@@ -138,6 +151,7 @@ def convert_dataset(cfg: DatasetConfig, target: str) -> ConvertResult:
         manifest=manifest,
         output=output,
         notes=notes,
+        provenance=provenance,
     )
 
 

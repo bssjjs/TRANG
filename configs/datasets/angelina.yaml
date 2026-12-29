@@ -1,0 +1,11 @@
+# 数据集 angelina 的配置：由 odp data new 生成的初稿，确认无误后提交进 git。
+# 这是人写的文件：程序只读，不会改写它。
+name: angelina
+source:
+  format: angelina  # 可选的格式：angelina、coco、dsbi、labelme、voc、yolo
+  dir: angelina  # 原始数据目录，相对 data/raw/
+  missing_label: unlabeled  # 没有标注文件的图片：unlabeled（未标注）或 no_objects（确认无目标）
+# 类别表：与 DSBI 共用同一套 63 个盲符类别顺序（b01 → 0，…，b63 → 62）；本数据没有出现的类别也保留，便于合并训练。
+classes: ["b01", "b02", "b03", "b04", "b05", "b06", "b07", "b08", "b09", "b10", "b11", "b12", "b13", "b14", "b15", "b16", "b17", "b18", "b19", "b20", "b21", "b22", "b23", "b24", "b25", "b26", "b27", "b28", "b29", "b30", "b31", "b32", "b33", "b34", "b35", "b36", "b37", "b38", "b39", "b40", "b41", "b42", "b43", "b44", "b45", "b46", "b47", "b48", "b49", "b50", "b51", "b52", "b53", "b54", "b55", "b56", "b57", "b58", "b59", "b60", "b61", "b62", "b63"]
+# 画框时显示的名字，可以只写一部分，例如：
+# display_names: {helmet: 已戴安全帽, head: 未戴安全帽}

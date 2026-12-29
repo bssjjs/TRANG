@@ -202,8 +202,10 @@ class SourceData:
         samples: 样本，按样本身份排序。
         files: 图片不在 images / s.id 的位置时，样本身份 → 图片的实际位置，转换服务据此把图片整理进
             一个目录；图片已经在位时为 None。
+        provenance: 样本身份 → 来源追溯信息（原始标注文件、页、面、倾斜角等）；不需要追溯的读取器为 None。
     """
 
     images: Path
     samples: list[Sample]
     files: dict[str, Path] | None = None
+    provenance: dict[str, dict[str, Any]] | None = None

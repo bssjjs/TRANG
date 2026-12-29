@@ -2,7 +2,7 @@
 
 面向盲校教师、盲文教育工作者和盲文资料整理人员的盲文识别、转写、校对与作业批改系统。项目在 ODPlatform 通用视觉平台的基础上扩展：用 YOLO 检测盲文盲符（2×3 点阵单元格），结合现行盲文规则、中文候选与人工校对，完成“拍照/上传 → 图像预处理 → 盲符检测 → 盲文转写 → 中文校对 → 作业批改 → 统计导出”的完整流程。
 
-> **当前状态：阶段 0（项目迁移、清理与基线）已完成。** 业务功能在后续阶段实现，当前仓库只有 ODPlatform 基础代码、新的项目文档和开发环境。阶段进度见 [docs/progress.md](docs/progress.md)。
+> **当前状态：阶段 0 已完成；阶段 1 进行中。** 已完成 D2 COCO 补全、DSBI/Angelina 两个盲文数据读取器与 YOLO 格式转换（真实数据审计通过）；D3 划分、D4 质检与后续训练/Web 业务功能待做。阶段进度见 [docs/progress.md](docs/progress.md)。
 
 ## 目标用户与核心能力
 
@@ -25,7 +25,7 @@
 
 - **语言与工具**：Python 3.12、uv 管理环境、Click 命令行、pytest、ruff。
 - **检测**：Ultralytics YOLO（先做 YOLO11n / YOLO26n 对比，按验证集选优），检测单元为盲符，类别为 63 种六点位模式（b01–b63）。
-- **数据**：以 DSBI 中文盲文数据为主、Angelina 数据为辅；原始数据保存在 `../毕设需要/`，由数据接入流程读入，不提交到仓库。
+- **数据**：以 DSBI 中文盲文数据为主、Angelina 数据为辅；原始数据原件在 `../毕设需要/`，工作区 `data/raw/` 有读取用副本（git 忽略），不提交到仓库。
 - **盲文转写**：现行盲文点位表 + 拼音/声调转换 + 本地中文候选与上下文选择；低置信度或同音歧义处标记为可疑，由用户在校对页确认。系统不承诺对任意新照片做到 100% 全自动转写。
 - **后端**：FastAPI + SQLite（后续阶段实现），密码哈希、会话与角色权限控制。
 - **前端**：Vue 3 + TypeScript + Vite 的响应式 Web（后续阶段实现，位于 `apps/web/`），手机和电脑共用。
@@ -40,6 +40,10 @@ uv sync
 # 查看平台命令行
 uv run odp --version
 uv run odp --help
+
+# 数据接入（两份盲文数据已接入统一表示并转成 YOLO 检测数据集）
+uv run odp data convert dsbi --to yolo
+uv run odp data convert angelina --to yolo
 
 # 代码检查与测试
 uv run ruff format --check
@@ -63,7 +67,7 @@ ODPlatform/
 ├─ src/odplatform/       # Python 代码：common、reset、data 等（后续扩展 train/eval/infer/web）
 ├─ tests/                # 自动化测试（与源码对应，不打真实工作区）
 ├─ docs/                 # 需求、设计、阶段进度
-├─ configs/              # 数据集与流程配置（后续阶段）
+├─ configs/              # 数据集配置（dsbi.yaml、angelina.yaml）与后续流程配置
 ├─ data/                 # 原始与处理后的数据（不提交）
 ├─ runs/                 # 数据处理、训练、评估、推理的运行产物（不提交）
 └─ apps/web/             # 响应式前端（后续阶段）
@@ -71,7 +75,7 @@ ODPlatform/
 
 ## 数据与备份
 
-- 原始数据保留在 `../毕设需要/`：`DSBI-master/DSBI-master/`（主）和 `AngelinaDataset-master/AngelinaDataset-master/`（辅）。
+- 原始数据原件保留在 `../毕设需要/`：`DSBI-master/DSBI-master/`（主）和 `AngelinaDataset-master/AngelinaDataset-master/`（辅）；工作区 `data/raw/dsbi/`、`data/raw/angelina/` 是读取用副本，`data/processed/` 是转换产物，两者均由 `.gitignore` 忽略。
 - 原 ODPlatform 的 git 历史、旧课程文档、旧安全帽演示和旧工作区状态已备份到仓库外的 `../_备份/odplatform-before-reset-20261228-164208/`；仓库从全新 git 历史开始。
 - 详细环境、阶段 0 验收记录和数据说明见 [docs/progress.md](docs/progress.md) 与 [docs/design/data.md](docs/design/data.md)。
 
