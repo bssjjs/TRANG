@@ -278,3 +278,4 @@ uv run odp data split angelina   → runs/angelina/data/20261229-113451-8411/
 - 本轮检查：`uv run --no-sync ruff format`、`uv run --no-sync ruff check` 通过；`tests/train` 44 passed；全量 `uv run --no-sync pytest -q` 为 **524 passed、3 skipped**（3 个为 Windows 符号链接权限跳过）；全量测试不占 GPU、不碰真实工作区。
 - 已知限制：仅 12 张验证图，指标有采样波动；300 轮 best=294，继续训练仍有小幅提升空间；640 首次运行失败记录 `20261229-142521-8648` 保留在 `runs/`（只作失败排查，不计入对比）；测试集未动。
 - 下一步（阶段 2 后续，待用户指定）：YOLO26n 与当前方案按相同验证口径对比；Angelina 辅助数据对照；选优后只在独立测试集评估一次；模型归档/别名、置信度阈值选择、ONNX 导出与模型信息页数据。
+- **用户要求（2026-12-29）：后续实验追踪使用 MLflow，不能忘记。** 接入时要求：每次训练/对比实验记录参数（配置快照或关键超参）、逐轮与最终指标/曲线、产物/模型路径或 artifact，并与本项目 `runs/<数据集>/train/<运行编号>/` 的记录互相引用；保留当前 `metrics.json`/`run.json` 可复现口径，模型卡与实验对比表引用对应 MLflow run。该接入在阶段 2 后续训练/对比或模型归档步骤实施，届时通过 `uv add` 声明 `mlflow` 依赖。
