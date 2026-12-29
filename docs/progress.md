@@ -168,7 +168,7 @@ uv run pytest -q              →  456 passed, 3 skipped in 15.74s
 
 - 目标：按官方清单固定划分 train/val/test（不随机打乱、不拆散同一页正反面），把划分记录固化到 `split.json`，并生成 Ultralytics 可直接使用的 `images/{train,val,test}`、`labels/{train,val,test}`、`data.yaml` 目录。
 - 新增：
-  - `src/odplatform/data/split/`：`errors.py`（`SplitError`）、`registry.py`（方法注册表 `SPLITS` 与预置方案注册表 `PRESETS`）、`methods/`（`hash`、`random`、`stratified`、`group` 四种可复用划分方法）、`presets/`（`dsbi`、`angelina` 两套官方清单预置）、`service.py`（加载清单与追溯、调用规则、写出 `split.json` 与 YOLO 目录）。
+  - `src/odplatform/data/split/`：`errors.py`（`SplitError`）、`registry.py`（划分方法注册表 `SPLITTERS` 与预置方案注册表 `PRESETS`）、`methods/preset.py`（当前唯一实现的划分方法 `preset`；通用 `hash`/`random`/`stratified`/`group` 方法**未实现**）、`presets/`（`dsbi`、`angelina` 两套官方清单预置）、`service.py`（加载清单与追溯、调用规则、写出 `split.json` 与 YOLO 目录）。
   - `tests/data/test_split.py`（25 个测试）：规则、注册表、命令行、错误提示、`split.json` 字段与 YOLO 目录一致性；测试只在临时工作区运行。
 - 修改：
   - `src/odplatform/data/core/config.py`：数据集配置支持 `split` 段（`SplitConfig`：`method`、`preset`、可选 `seed` 等；旧配置不写 `split` 仍能加载，运行 `data split` 时再报缺配置）。
@@ -332,3 +332,16 @@ uv run odp data split angelina   → runs/angelina/data/20261229-113451-8411/
 - 本轮修正：`odp eval run` 成功写入报告后，摘要打印误取结果字典顶层 `threshold` 导致 `KeyError`，已改为取 `report["threshold"]` 并加 CLI 回归测试；模型卡回写测试报告时，README 文件校验表原先漏掉 `test_report.*` 且 README 摘要未更新，已改为先重算文件清单（排除 README/model.json）再渲染 README、最后重算含 README 的完整校验写 `model.json`，并加测试断言；真实模型卡用同一逻辑修复，未重新评估测试集。
 - 本轮检查：`uv run --no-sync ruff format --check`（146 files）、`ruff check`、`uv lock --check` 通过；全量 `uv run --no-sync pytest -q` 为 **589 passed、3 skipped**（3 个为 Windows 符号链接权限跳过，与功能无关）。新增 `tests/model/`、`tests/eval/`、`tests/train/` 等覆盖训练配置、MLflow、对比、门槛、阈值、归档/别名、ONNX 导出（假模型）、测试集一次评估与拒绝重复、CLI 输出、模型卡校验等。
 - 阶段 2 结论：第 1–5 步完成；生产模型 `braille-yolo` 为 YOLO11n + Angelina train 辅助训练，验证集 mAP50 0.4922 / mAP50-95 0.3591，独立测试集 mAP50 0.4682 / mAP50-95 0.3405，阈值 0.15 下 P=0.4743 / R=0.8971 / F1=0.6206；局限见模型卡第 6 节。下一步为阶段 3（平台评估/推理/Web 等，待用户指定）。
+
+### 2.9 阶段 0–2 回头审计（2026-12-29）
+
+用户要求先如实检查前几个阶段，有问题直说，没问题再做阶段 3 第一步。本轮只读核对，除修正两处文档不实描述外未改动代码与产物；实测结果如下。
+
+- **发现并修正的文档问题（不涉及数据或模型正确性）**：
+  - `docs/design/architecture.md` 原先把阶段 1 写成“已有（阶段 1 完成）”，并列出 `preset/hash/random/stratified/group` 五种划分方法；实际 `src/odplatform/data/split/` 只有 `methods/preset.py`，注册表为 `SPLITTERS`（仅 `preset`）与 `PRESETS`，**没有** `hash/random/stratified/group` 通用方法，也没有 `SPLITS` 变量。同时质检是手写逐项流程，不是检查注册表。已按代码现状改正模块表、模块图和阶段表。
+  - `docs/progress.md` 阶段 1 的“新增”条目原先写成 `SPLITS` 与四种方法；已改为 `SPLITTERS`、`PRESETS` 和 `methods/preset.py`（唯一 `preset`），并明确通用方法未实现。
+  - 复核 `README.md` 与 `docs/design/data.md`：未发现与当前数据、训练或评估结果不符的陈述。数据划分只支持 DSBI/Angelina 的官方清单预置，这是当前真实能力边界。
+- **数据与划分实测**：DSBI 清单 228 样本 / 91,255 框，划分 40 train / 12 val / 176 test；Angelina 清单 334 样本 / 85,263 框，划分 235 / 49 / 50。两者各自三部分合计等于清单总数，无缺失、无重复、无交叉；`split.json.manifest_sha256` 与当前 `manifest.jsonl` 一致（DSBI `6b14ec3b6efe…`，Angelina `72467f113a9a…`）。当前质检运行 `20261229-114308-b650`（DSBI）与 `20261229-114302-95ad`（Angelina）均为 0 错误；更早的 Angelina 运行 `20261229-114155-d5cd` 有 184 条 `label.inconsistent`，是 `_boxes_match` 排序缺陷修复前的历史报告（原因与修复见 `docs/design/data.md`），保留为排查证据，不是当前数据仍有问题。
+- **模型与评估实测**：归档目录 `models/dsbi/braille-yolo/` 的 12 个文件与 `model.json.files` 的 SHA-256/字节数逐一相符；`model.pt` 与来源训练运行 `20261229-171922-5823` 的 `best.pt` SHA-256 相同。生产模型验证集 mAP50 0.4922 / mAP50-95 0.3591、阈值 0.15（验证 F1 0.6301）；唯一一次独立测试评估运行 `20261229-175850-64b5` 为 mAP50 0.4682 / mAP50-95 0.3405、P 0.4743 / R 0.8971 / F1 0.6206（176 图、71,220 GT、134,702 预测），与模型卡、`test_report.json` 一致；`runs/dsbi/eval/` 只有这 1 个运行。训练运行 9 个 = 1 个失败（`20261229-142521-8648`，numpy 布尔判断缺陷）+ 8 个成功；MLflow `braille-detection` 实验同步为 9 个 run（1 FAILED + 8 FINISHED），生产模型来源 MLflow run 为 `0a07c50c5ca242178fa36448745c6da3`。训练配置/日志中未发现使用 test 划分；测试只用于最终评估。
+- **工程状态实测**：审计前工作树干净，HEAD `c37c683`（阶段 2 完成），共 8 个提交；`ruff format --check`、`ruff check`、`uv lock --check` 通过；全量测试 **589 passed、3 skipped**（跳过项为 Windows 创建符号链接权限不足）。`uv run --no-sync odp --version` 为 0.2.0 可正常启动。
+- **已知边界（如实记录，不阻塞阶段 3）**：① 通用划分方法、数据版本目录、检查注册表、推理/导出/Web 等平台能力尚未实现（`architecture.md` 已区分“已有/规划”）；② 当前模型对任意新拍盲文照片的泛化未验证，现有指标只对应 DSBI 独立测试页；③ 盲文转写、批改、教材库、登录权限与 Web 端均属于后续阶段，尚未开始；④ 历史失败训练运行与旧 Angelina 质检报告保留在 `runs/` 作为记录，不计入训练对比或当前质量结论。

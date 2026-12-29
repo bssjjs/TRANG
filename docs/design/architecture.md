@@ -17,10 +17,10 @@
                 │ 调用 Python 功能模块         │ 读写
 ┌───────────────▼─────────────────┐  ┌───────▼──────────────────┐
 │ ODPlatform 功能模块（src/odplatform）│  │ 数据与产物                  │
-│ 已有：common / reset / data.convert │  │ data/raw（原始数据，不提交）  │
-│ 规划：data.prepare/checks         │  │ data/processed / runs / var │
-│       train / eval / export / infer │  │ （运行产物与数据库，不提交）  │
-│       braille.*（预处理/转写/批改）  │  └──────────────────────────┘
+│ 已有：common / reset / data / train  │  │ data/raw（原始数据，不提交）  │
+│       model / eval                   │  │ data/processed / runs / var │
+│ 规划：data.prepare/checks / infer /  │  │ （运行产物与数据库，不提交）  │
+│       export / braille.*             │  └──────────────────────────┘
 └───────────────────────────────────┘
 ```
 
@@ -49,11 +49,11 @@
 | `odplatform.common` | 已有 | 路径、文件 IO、日志、错误、命名、性能计时、运行记录、Registry |
 | `odplatform.reset` | 已有 | 清理计划、回收区、恢复、历史；保护原始数据与配置 |
 | `odplatform.data.convert` | 已有（D2 已收口） | LabelMe/VOC/YOLO/COCO 读取器与 YOLO/COCO/VOC 写出器 |
-| `odplatform.data.split` / `odplatform.data.validate` | 已有（阶段 1 完成） | DSBI/Angelina 划分（preset/hash/random/stratified/group）与只读质检（图像、标签、类别、泄漏、YOLO 目录） |
+| `odplatform.data.split` / `odplatform.data.validate` | 已有（阶段 1 完成） | DSBI/Angelina 按官方清单划分（当前只实现了 `preset` 方法，通用 hash/random/stratified/group 未实现）与只读质检（图像、标签、类别、泄漏、YOLO 目录；手写流程，非检查注册表） |
 | `odplatform.train` | 已有（阶段 2） | 训练配置校验（含 `extra_train` 辅助训练数据）、YOLO 训练与验证集复验、`metrics.json` 与逐类指标、显存/耗时记录、MLflow 追踪；测试集不参与训练与选型 |
 | `odplatform.model` | 已有（阶段 2 第 3–5 步） | 按验证集对比训练运行、门槛校验、F1 阈值选择、ONNX 导出与模型卡/别名归档；不读取测试集 |
 | `odplatform.eval` | 已有（阶段 2 第 4 步） | 对已归档模型做一次独立测试集评估，输出 mAP、阈值化 P/R/F1、逐类/分书/点位分析与混淆矩阵 |
-| `odplatform.cli` | 已有 | `odp` 单一命令入口；后续加 data/train/eval/infer/web 等子命令 |
+| `odplatform.cli` | 已有 | `odp` 单一命令入口；现有 init/runs/reset/trash/data/train/model/eval，后续加 infer/web 等子命令 |
 | `src/odplatform/data/core` | 已有 | Sample/Box/Obj 统一表示、配置、图像/任务工具 |
 
 > D2 的 COCO 读写已于 2026-12-28 补齐；DSBI/Angelina 读取、划分与质检已于 2026-12-29 完成；阶段 2 已于 2026-12-29 完成：YOLO11n 对照、YOLO26n 对照、Angelina 辅助训练、生产模型 `braille-yolo` 归档与独立测试集评估一次。当前生产模型为 YOLO11n + Angelina train 辅助训练，验证集 mAP50 0.4922、测试集 mAP50 0.4682 / mAP50-95 0.3405；实验记录与限制见 [progress.md](../progress.md) 阶段 2。
@@ -91,7 +91,7 @@
 | 阶段 | 目标 | 主要验收 |
 | --- | --- | --- |
 | 0 备份/清理/基线 | 移到新位置、备份旧历史与旧文档、重建干净 git、建文档骨架、装依赖并验证 CUDA/YOLO 权重/Web 构建、跑通基线测试 | 本文件所在仓库干净；基线 ruff/pytest 通过；环境检查记录写入 progress.md |
-| 1 数据与划分/质检 | 补 D2 COCO；DSBI/Angelina 读取为 63 类 YOLO 数据；实现/接入 D3 划分版本与 D4 质检 | 能一键产出可训练数据集与数据清单；样本/类别统计可复现 |
+| 1 数据与划分/质检 | 补 D2 COCO；DSBI/Angelina 读取为 63 类 YOLO 数据；接入 D3 官方清单预置划分与 D4 只读质检（通用划分方法、版本目录与检查注册表未实现） | 能一键产出可训练数据集与数据清单；样本/类别统计可复现 |
 | 2 YOLO 训练与对比 | 训练 YOLO11n/YOLO26n，评估验证集，保存模型和指标，选优 | 真实权重、训练日志、评估结果、模型信息；对比表可复现 |
 | 3 D5–D8 平台链路 | 训练/模型归档、评估/阈值、ONNX 导出、推理子命令收口 | 平台命令可跑通并留运行记录 |
 | 4 后端/数据库/权限/中文 | FastAPI、SQLite、管理员/教师权限、上传/识别/校对/批改/教材/统计导出接口；盲文预处理、解码、中文候选、教材加权 | 接口测试、权限测试、中文转写与校对流程可演示 |
