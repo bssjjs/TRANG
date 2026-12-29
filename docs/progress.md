@@ -8,7 +8,7 @@
 | --- | --- | --- |
 | 0 备份、清理、文档骨架、环境基线 | 已完成 | 迁移、备份、新文档、CUDA/依赖、YOLO 权重、Web 构建、基线测试与首提交均已完成 |
 | 1 数据接入、划分与质检 | 已完成 | D2 COCO、DSBI/Angelina 读取与 YOLO 转换、D3 划分、D4 质检均已完成；两份真实数据质检 0 错误 |
-| 2 YOLO 训练与对比 | 未开始 | YOLO11n/YOLO26n、评估与选优 |
+| 2 YOLO 训练与对比 | 进行中（第 1–2 步已完成） | YOLO11n 在 DSBI 上完成 640 基线与分辨率/增强/学习率/轮数对照，当前选定 1024、关闭马赛克、AdamW lr0=1e-3、300 轮的方案（验证集 mAP50 0.455）；YOLO26n 对比、测试集评估、模型归档/导出待后续步骤 |
 | 3 D5–D8 平台链路 | 未开始 | 训练归档、评估阈值、导出、推理 |
 | 4 后端/数据库/权限/中文 | 未开始 | FastAPI、SQLite、RBAC、预处理/解码/中文/教材 |
 | 5 响应式 Web 八项功能 | 未开始 | 手机 + 电脑浏览器 |
@@ -217,3 +217,64 @@ uv run odp data split angelina   → runs/angelina/data/20261229-113451-8411/
 - 说明：报告在 `runs/<数据集>/data/<运行编号>/report.md`、`report.json`、`samples/`、`overlay_mosaic.jpg`；`data.yaml` 的 `path` 是本机绝对路径，换机器后需重新 `odp data split`，否则 `data check` 会报 `yolo.data_yaml`。
 - 收尾：`uv run --no-sync ruff format/check` 通过；全量 `uv run --no-sync pytest -q` 为 480 passed、3 skipped（Windows 软链接权限）；阶段 1 六步（D2 COCO、DSBI 读取、Angelina 读取、统一类别、D3 划分、D4 质检）全部完成。
 - 下一步（阶段 2，未开始）：用 YOLO11n / YOLO26n 在 DSBI 上训练并对比，再评估类别指标与选优；在本轮用户明确要求前不启动训练。
+
+## 阶段 2：YOLO 训练与对比（2026-12-29，进行中）
+
+> 本轮按用户要求完成阶段 2 第 1 步（YOLO11n 在 DSBI 上的基线）和第 2 步（输入分辨率、batch、增强、学习率、早停与训练轮数的系统对照并选出更合适方案）。YOLO26n 对比、只用验证集选优后的一次独立测试集评估、模型归档/阈值/ONNX 导出留待用户指定的后续步骤；**测试集全程未参与训练或选型**。
+
+### 2.1 训练模块与命令
+
+- 新增 `src/odplatform/train/`：
+  - `config.py`：读取并校验 `configs/train/<name>.yaml`；`nbs`（梯度累积名义 batch，默认 64）、`lr0`（默认 null 表示框架自动）、`imgsz`、`batch`、`epochs`、`patience`、`workers`、`cache`、`seed`、`device`、`optimizer`、增强项等都可配置；未知顶层键报错并提示相近拼写。
+  - `errors.py`：`TrainError`。
+  - `service.py`：`run_training(cfg)` 在 `start_run("train", dataset=...)` 中调用 Ultralytics 训练、在 `split=val` 上复验最佳权重，写出 `metrics.json`（每轮指标、最佳轮次、整体与 63 类逐类指标、峰值显存、环境、产物清单）与 `run.json`/`run.log` 等运行记录。
+- `src/odplatform/cli/train_cmd.py` 并在 `cli/app.py` 注册 `odp train run <配置名>`；命令只接收参数、调用服务、输出关键结果。
+- 盲文方向保护：左右翻转会交换左列（1/2/3 点）与右列（4/5/6 点），上下翻转会交换上下点位，复制粘贴可能镜像粘贴的盲符，因此配置校验**直接拒绝** `fliplr>0`、`flipud>0`、`copy_paste>0` 与非空 `auto_augment`；`max_det` 默认 1000（盲符数量远超 Ultralytics 默认 300）。
+- 训练/复验**只用验证集**，不读取测试集；失败运行也保留记录（`run.json.status=failed`），用户可处理的异常包装为 `TrainError`，程序缺陷保留原异常。
+- 运行产物：`runs/dsbi/train/<运行编号>/` 下 `config.yaml` 快照、`run.log`、`run.json`、`metrics.json`、`yolo/`（`weights/best.pt`、`weights/last.pt`、`results.csv`、`results.png`、PR/F1/P/R 曲线、混淆矩阵、批次图等）与 `val/`（最佳权重复验输出）。每轮显存与耗时由 Ultralytics 回调读取，峰值写入 `metrics.json`。
+- 新增测试：`tests/train/test_config.py`、`tests/train/test_service.py`，共 44 个测试（配置校验/默认值/非法值、用假 YOLO 验证服务流、OOM 转 `TrainError` 并标记失败运行、缺划分/权重/配置/非检测数据集报错、只读验证集等）；不占 GPU、不碰真实工作区。
+
+### 2.2 第 1 步：YOLO11n 640 基线
+
+- 配置 `configs/train/stage2-yolo11n-640-b16.yaml`：YOLO11n（`data/raw/pretrained/yolo11n.pt`，COCO 80 类预训练 + DSBI 63 类微调）、DSBI（40 train / 12 val）、输入 640、batch 16、epochs 80、patience 20、AdamW（未设 `lr0`，框架自动 `1.49e-4`）、默认增强含 mosaic、`max_det=1000`。
+- 首次启动 `20261229-142521-8648` 在训练完成后的逐类指标解析处因 numpy 布尔歧义抛错，运行被标记 failed；修复 `_per_class_metrics` 后重跑成功（失败记录保留作排查证据）。**该失败与模型、数据无关。**
+- 成功运行 `runs/dsbi/train/20261229-142720-d75c`：32 轮早停（best epoch 13），P=0.000222、R=0.000676、mAP50=0.000047、mAP50-95=0.0000093，显存峰值 2463.7 MB，约 86 秒；训练/验证曲线基本贴近 0。
+- 原因定位：
+  1. `batch=16`、40 张训练图每轮仅 3 个 iteration；Ultralytics 默认 `nbs=64` 做梯度累积，实际每轮只有 1 次参数更新，80 轮合计仅 80 次更新，严重欠训练。
+  2. 默认 `mosaic=1.0`、`close_mosaic=10`：早停在第 32 轮，从未进入关闭 mosaic 的最后 10 轮；DSBI 盲符本来就小，马赛克进一步缩小目标，不适合作为盲文默认增强。
+  3. 640 输入下 DSBI 约 20–23 px 宽、40–45 px 高的盲符经 letterbox 后只剩约 11–13 px 宽，凸点只有几像素，信息损失大。
+- 基线结论：问题主要是更新次数/增强/分辨率，不是数据或标注；第 2 步起把 `nbs` 显式设为等于 `batch`（960/1024 用 batch=8、nbs=8，每轮 5 次更新），并关闭 mosaic 等不适合小目标/盲文方向先验的增强。
+
+### 2.3 第 2 步：分辨率、batch、增强、学习率与早停/轮数对照
+
+所有实验都在 DSBI 上、验证集 12 张/5,783 个框、固定 `seed=0`，测试集未参与。下表指标为 `metrics.json` 中最佳轮次的训练日志指标（`train` 段）；最佳权重复验（`val` 段）与它们相差约 0.001 以内，见各运行 `metrics.json`。
+
+| 配置 | 关键设置 | 运行目录 | 完成/最佳轮 | P | R | mAP50 | mAP50-95 | 耗时 | 显存峰值 |
+| --- | --- | --- | --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| `stage2-yolo11n-640-b16` | 640、batch16、nbs64、mosaic 开、auto lr、patience20、80 轮 | `runs/dsbi/train/20261229-142720-d75c` | 32/80，best 13 | 0.0002 | 0.0007 | 0.000047 | 0.000009 | 约 86 s | 2463.7 MB |
+| `stage2-yolo11n-960-b8` | 960、batch8、nbs8、mosaic 开、auto lr、patience40、120 轮 | `runs/dsbi/train/20261229-142958-b8e3` | 120/120，best 110 | 0.1818 | 0.2942 | 0.1096 | 0.0651 | 300.8 s | 4531.2 MB |
+| `stage2-yolo11n-960-b8-nomosaic` | 960、batch8、nbs8、关 mosaic、轻量增强、auto lr、patience30、120 轮 | `runs/dsbi/train/20261229-143549-d312` | 120/120，best 117 | 0.2696 | 0.3825 | 0.1631 | 0.1023 | 286.5 s | 3791.7 MB |
+| `stage2-yolo11n-960-b8-nomosaic-lr001` | 同上 + AdamW lr0=1e-3、150 轮、patience40 | `runs/dsbi/train/20261229-144117-2f3a` | 150/150，best 144 | 0.4393 | 0.6812 | 0.3881 | 0.2693 | 347.9 s | 3791.7 MB |
+| `stage2-yolo11n-1024-b8-nomosaic-lr001` | 1024、batch8、nbs8、关 mosaic、AdamW lr0=1e-3、150 轮、patience40 | `runs/dsbi/train/20261229-144742-cee4` | 150/150，best 149 | 0.4303 | 0.6892 | 0.3866 | 0.2737 | 373.2 s | 4295.7 MB |
+| **`stage2-yolo11n-1024-b8-nomosaic-lr001-e300`（当前选定）** | 1024、batch8、nbs8、关 mosaic、AdamW lr0=1e-3、300 轮、patience60 | `runs/dsbi/train/20261229-145440-8bca` | 300/300，best 294 | **0.4624** | **0.8306** | **0.4553** | **0.3357** | 661.1 s | 4295.7 MB |
+
+- 固定的增强策略（960/1024 实验）：关闭 `mosaic`、`close_mosaic`、`fliplr`、`flipud`、`mixup`、`copy_paste`、`erasing`、`degrees`、`shear`、`perspective`；`scale=0.2`、`translate=0.05`（轻微平移缩放模拟拍摄位置偏差，不改变盲符内部点位排布）；HSV 保持默认；v8.4.232 的 `auto_augment=null` 表示不启用自动增强；关闭 mosaic 后配置要求 `close_mosaic=0`。`seed=0`，`workers=4`，`cache=disk`，`device="0"`，`optimizer=AdamW`，`max_det=1000`。
+- 实验结论：
+  - **更新频率与增强**：640 基线近零 → 960/mosaic/auto lr 0.110（mAP50）→ 960/关 mosaic/轻量增强/auto lr 0.163；关闭马赛克、减弱增强有明确收益。
+  - **学习率是最有效的单项改动**：相同 960/关 mosaic 配置下，AdamW `lr0` 从框架自动 `1.49e-4` 提到 `1e-3`，150 轮时 mAP50 由 0.163 升到 0.388（mAP50-95 由 0.102 升到 0.269）。
+  - **1024 vs 960（同为 150 轮、lr0=1e-3）**：mAP50 0.3866 vs 0.3881（略低约 0.0015），mAP50-95 0.2737 vs 0.2693（略高约 0.0044），显存 4295.7 vs 3791.7 MB，耗时 373.2 vs 347.9 s。在 12 张验证图规模下差异不大；1024 对定位精度略好，960 更省资源。本轮后续选 1024 侧重 mAP50-95/fitness，同时如实记录 960 的 mAP50 略高。
+  - **训练轮数/早停**：960-lr001 在 150 轮 best=144，1024-lr001 在 150 轮 best=149，末轮均在改善；将 1024 方案延长到 300 轮、patience=60 后 best=294，mAP50 从 0.3866 升到 0.4553、mAP50-95 从 0.2737 升到 0.3357、召回从 0.689 升到 0.831，验证继续训练仍有收益。
+
+### 2.4 当前选定方案与逐类结果
+
+- 选定方案：`stage2-yolo11n-1024-b8-nomosaic-lr001-e300`，运行 `runs/dsbi/train/20261229-145440-8bca`；最佳权重 `runs/dsbi/train/20261229-145440-8bca/yolo/weights/best.pt`。
+- 最终复验（`metrics.json` 的 `val` 段，使用 `best.pt`）：P=0.4631、R=0.8276、mAP50=0.4547、mAP50-95=0.3346；与训练日志最佳轮记录（0.4624/0.8306/0.4553/0.3357）一致，差异来自验证实现/浮点舍入。
+- 63 类逐类指标全部非零：AP50 最低 b32=0.333、最高 b55=0.519；AP50-95 最低 b01=0.231、最高 b51=0.399；没有 AP50<0.1 的类（完整逐类表见 `metrics.json` 的 `per_class`，另有 `val/` 输出与混淆矩阵、PR 曲线可复核）。
+- 300 轮方案 best=294，说明验证指标仍缓慢上升、尚未完全收敛；这是当前阶段选型，不是最终上限。12 张验证图/5,783 个框且部分书与训练同书不同页（`split.book_overlap` 警告），因此只能用于阶段 2 内选型，**不能当作独立泛化指标**；独立测试评估留待后续步骤。
+- DSBI 标签抽查：可视化 `Massage/M+10+recto.jpg` 后，抽查单元格的点亮位置与类别一致（如 b11=点 1/2/4、b36=点 3/6、b20=点 3/5）；DSBI 标注框由网格线生成，与凸点中心有约 1–4 px 偏差，属于标注口径，模型可拟合该口径，未发现标签语义错误。
+
+### 2.5 本轮检查与下一步
+
+- 本轮检查：`uv run --no-sync ruff format`、`uv run --no-sync ruff check` 通过；`tests/train` 44 passed；全量 `uv run --no-sync pytest -q` 为 **524 passed、3 skipped**（3 个为 Windows 符号链接权限跳过）；全量测试不占 GPU、不碰真实工作区。
+- 已知限制：仅 12 张验证图，指标有采样波动；300 轮 best=294，继续训练仍有小幅提升空间；640 首次运行失败记录 `20261229-142521-8648` 保留在 `runs/`（只作失败排查，不计入对比）；测试集未动。
+- 下一步（阶段 2 后续，待用户指定）：YOLO26n 与当前方案按相同验证口径对比；Angelina 辅助数据对照；选优后只在独立测试集评估一次；模型归档/别名、置信度阈值选择、ONNX 导出与模型信息页数据。

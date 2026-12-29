@@ -49,10 +49,12 @@
 | `odplatform.common` | 已有 | 路径、文件 IO、日志、错误、命名、性能计时、运行记录、Registry |
 | `odplatform.reset` | 已有 | 清理计划、回收区、恢复、历史；保护原始数据与配置 |
 | `odplatform.data.convert` | 已有（D2 已收口） | LabelMe/VOC/YOLO/COCO 读取器与 YOLO/COCO/VOC 写出器 |
+| `odplatform.data.split` / `odplatform.data.validate` | 已有（阶段 1 完成） | DSBI/Angelina 划分（preset/hash/random/stratified/group）与只读质检（图像、标签、类别、泄漏、YOLO 目录） |
+| `odplatform.train` | 已有（阶段 2 第 1–2 步） | 训练配置校验、YOLO 训练与验证集复验、`metrics.json` 与逐类指标、显存/耗时记录；测试集不参与训练与选型 |
 | `odplatform.cli` | 已有 | `odp` 单一命令入口；后续加 data/train/eval/infer/web 等子命令 |
 | `src/odplatform/data/core` | 已有 | Sample/Box/Obj 统一表示、配置、图像/任务工具 |
 
-> D2 的 COCO 读写已于 2026-12-28 补齐；下一步是 DSBI/Angelina 盲文数据读取器，再进入划分/训练；具体以 [data.md](data.md) 为准。
+> D2 的 COCO 读写已于 2026-12-28 补齐；DSBI/Angelina 读取、划分与质检已于 2026-12-29 完成，阶段 2 的 YOLO11n 第 1–2 步（640 基线与调参选型）也已完成；当前选定方案与实验记录见 [progress.md](../progress.md) 阶段 2。
 
 ### 3.2 盲文领域模块（新增，规划）
 

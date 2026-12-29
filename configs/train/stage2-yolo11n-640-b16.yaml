@@ -1,0 +1,33 @@
+# 阶段 2 第 1 步：YOLO11n 在 DSBI 上的 640 基线。
+# 只使用 DSBI 官方 train/val；测试集不参与选参。盲文方向敏感，禁止翻转类增强。
+name: stage2-yolo11n-640-b16
+dataset: dsbi
+model: data/raw/pretrained/yolo11n.pt
+imgsz: 640
+batch: 16
+epochs: 80
+patience: 20
+workers: 4
+cache: disk
+seed: 0
+device: "0"
+max_det: 1000
+optimizer: auto
+verbose: false
+augment:
+  fliplr: 0.0
+  flipud: 0.0
+  auto_augment: null
+  mosaic: 1.0
+  close_mosaic: 10
+  scale: 0.5
+  translate: 0.1
+  degrees: 0.0
+  shear: 0.0
+  perspective: 0.0
+  hsv_h: 0.015
+  hsv_s: 0.7
+  hsv_v: 0.4
+  erasing: 0.4
+  mixup: 0.0
+  copy_paste: 0.0

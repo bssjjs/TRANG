@@ -1,0 +1,35 @@
+# 阶段 2 第 2 步：把输入分辨率提高到 1024，batch 保持 8、关闭马赛克并沿用 1e-3
+# 的 AdamW 学习率，观察更大小目标分辨率能否进一步提升验证集表现与显存占用。
+name: stage2-yolo11n-1024-b8-nomosaic-lr001
+dataset: dsbi
+model: data/raw/pretrained/yolo11n.pt
+imgsz: 1024
+batch: 8
+epochs: 150
+patience: 40
+nbs: 8
+lr0: 0.001
+workers: 4
+cache: disk
+seed: 0
+device: "0"
+max_det: 1000
+optimizer: AdamW
+verbose: false
+augment:
+  fliplr: 0.0
+  flipud: 0.0
+  auto_augment: null
+  mosaic: 0.0
+  close_mosaic: 0
+  scale: 0.2
+  translate: 0.05
+  degrees: 0.0
+  shear: 0.0
+  perspective: 0.0
+  hsv_h: 0.015
+  hsv_s: 0.7
+  hsv_v: 0.4
+  erasing: 0.0
+  mixup: 0.0
+  copy_paste: 0.0

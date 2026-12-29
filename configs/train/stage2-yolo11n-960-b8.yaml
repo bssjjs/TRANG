@@ -1,0 +1,35 @@
+# 阶段 2 第 2 步：提高输入分辨率到 960，batch 降到 8 观察显存与验证集收益。
+# nbs 与 batch 对齐，避免默认 64 的梯度累积在 40 张训练图上每轮只更新 1 次。
+name: stage2-yolo11n-960-b8
+dataset: dsbi
+model: data/raw/pretrained/yolo11n.pt
+imgsz: 960
+batch: 8
+epochs: 120
+patience: 40
+nbs: 8
+lr0: null
+workers: 4
+cache: disk
+seed: 0
+device: "0"
+max_det: 1000
+optimizer: auto
+verbose: false
+augment:
+  fliplr: 0.0
+  flipud: 0.0
+  auto_augment: null
+  mosaic: 1.0
+  close_mosaic: 10
+  scale: 0.5
+  translate: 0.1
+  degrees: 0.0
+  shear: 0.0
+  perspective: 0.0
+  hsv_h: 0.015
+  hsv_s: 0.7
+  hsv_v: 0.4
+  erasing: 0.4
+  mixup: 0.0
+  copy_paste: 0.0
