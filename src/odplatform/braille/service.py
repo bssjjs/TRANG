@@ -10,7 +10,7 @@ from pathlib import Path
 from typing import Any
 
 from odplatform.braille.chinese import convert_to_chinese, render_text
-from odplatform.braille.decode import decode_detections
+from odplatform.braille.decode import UNKNOWN_TEXT, decode_detections
 from odplatform.braille.errors import BrailleInputError
 from odplatform.braille.preprocess import (
     PreprocessParams,
@@ -508,7 +508,7 @@ def transcribe_run(
             text = render_text(decoded)
             line_payload: list[dict[str, Any]] = []
             for line in decoded.lines:
-                line_text = "".join(token.text for token in line.tokens)
+                line_text = "".join(token.text or UNKNOWN_TEXT for token in line.tokens)
                 line_payload.append(
                     {
                         "line": line.line,

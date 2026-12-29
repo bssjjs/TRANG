@@ -8,6 +8,7 @@
 | [design/architecture.md](design/architecture.md) | 系统架构、模块划分、端到端流程与实施阶段 |
 | [design/data.md](design/data.md) | DSBI、Angelina 数据事实与 YOLO 数据接入方案 |
 | [design/model-and-eval.md](design/model-and-eval.md) | 模型选优、归档/阈值/ONNX 与测试集只评估一次的设计口径 |
+| [design/braille.md](design/braille.md) | 阶段 3：盲文预处理、规则解码、中文候选、人工校对与导出设计及限制 |
 | [progress.md](progress.md) | 阶段 0–7 的进度、验证记录与待办 |
 
 ## 阅读顺序

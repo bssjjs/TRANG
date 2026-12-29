@@ -14,6 +14,7 @@ from odplatform.common.run import start_run
 from odplatform.eval.predict import predict_images
 from odplatform.infer.errors import InferError
 from odplatform.infer.ordering import order_detections
+from odplatform.infer.postprocess import suppress_duplicate_predictions
 from odplatform.infer.visualize import draw_detections, read_bgr_image
 from odplatform.model.config import ModelConfig
 from odplatform.model.service import resolve_model_ref
@@ -194,12 +195,21 @@ def _render_report(payload: dict[str, Any]) -> str:
         f"NMS IoU={payload['iou']:.2f}，imgsz={payload['imgsz']}，max_det={payload['max_det']}",
         f"- 检出盲符：{summary['detections']} 个（{summary['images_with_detections']} 张图有检出）",
         f"- 创建时间：{payload['created_at']}",
-        "",
-        "## 逐图统计",
-        "",
-        "| 图片 | 宽 × 高 | 盲符数 | 文本行数 |",
-        "| --- | ---: | ---: | ---: |",
     ]
+    if payload.get("dedupe_iou") is not None:
+        lines.append(
+            f"- 后处理：类别无关重复框去重（IoU>{payload['dedupe_iou']:.2f}），"
+            f"抑制 {summary.get('dedupe_removed', 0)} 个原始预测"
+        )
+    lines.extend(
+        [
+            "",
+            "## 逐图统计",
+            "",
+            "| 图片 | 宽 × 高 | 盲符数 | 文本行数 |",
+            "| --- | ---: | ---: | ---: |",
+        ]
+    )
     for image in payload["images"]:
         lines.append(
             f"| {image['id']} | {image['width']} × {image['height']} | {image['count']} | "
@@ -227,6 +237,7 @@ def run_inference(
     max_det: int | None = None,
     conf: float | None = None,
     iou: float = DEFAULT_NMS_IOU,
+    dedupe_iou: float | None = None,
     save_annotated: bool = True,
 ) -> dict[str, Any]:
     """用已归档模型对图片执行推理并保存结构化结果与标注图。
@@ -241,6 +252,8 @@ def run_inference(
         max_det: 每张图最多保留的检测框数；默认继承模型卡中的训练配置。
         conf: 置信度阈值覆盖；默认使用模型卡里在验证集上选定的阈值。
         iou: NMS 的 IoU 阈值。
+        dedupe_iou: 可选的类别无关重复框抑制阈值，须在 (0, 1] 内；不传则不做该
+            后处理。该后处理只合并几何上几乎重合的框，不修复错类、错位或漏检。
         save_annotated: 是否在运行目录的 ``annotated/`` 下保存带框标注图。
 
     Returns:
@@ -254,6 +267,20 @@ def run_inference(
     source_path = Path(source)
     source_kind, image_paths, image_ids = _discover_images(source_path)
     iou = _check_iou(iou)
+    if dedupe_iou is not None:
+        if (
+            isinstance(dedupe_iou, bool)
+            or not isinstance(dedupe_iou, (int, float))
+            or not math.isfinite(float(dedupe_iou))
+            or not 0.0 < float(dedupe_iou) <= 1.0
+        ):
+            raise InferError(
+                f"后处理去重 IoU 阈值必须在 (0, 1] 范围内，当前为 {dedupe_iou!r}",
+                hint="请使用 --dedupe-iou 0.8 这样的数值",
+            )
+        dedupe_value: float | None = float(dedupe_iou)
+    else:
+        dedupe_value = None
     if not isinstance(model_ref, str) or not model_ref.strip():
         raise InferError("模型引用不能为空", hint="请使用 production、已归档模型名或训练 run_id")
     model_ref = model_ref.strip()
@@ -315,6 +342,8 @@ def run_inference(
         "save_annotated": bool(save_annotated),
         **settings,
     }
+    if dedupe_value is not None:
+        effective["dedupe_iou"] = dedupe_value
     with start_run("infer", dataset=dataset, config=effective) as run:
         run.add_input("model", f"{dataset}/{model_name}@{actual_sha[:12]}")
         run.add_input("source", str(source_path))
@@ -342,9 +371,16 @@ def run_inference(
                 hint="请检查输入图片是否可读，或改用 --no-save-annotated 重试",
             )
         records: list[dict[str, Any]] = []
+        total_dedupe_removed = 0
         for image_id, image_path, raw_predictions in zip(
             image_ids, image_paths, prediction_list, strict=True
         ):
+            dedupe_removed = 0
+            if dedupe_value is not None:
+                raw_predictions, dedupe_removed = suppress_duplicate_predictions(
+                    raw_predictions, dedupe_value
+                )
+                total_dedupe_removed += dedupe_removed
             ordered = order_detections(raw_predictions, classes)
             image_array = read_bgr_image(image_path)
             height, width = image_array.shape[:2]
@@ -357,6 +393,8 @@ def run_inference(
                 "line_count": max((item["line"] for item in ordered), default=0),
                 "detections": ordered,
             }
+            if dedupe_value is not None:
+                record["dedupe_removed"] = dedupe_removed
             if save_annotated:
                 annotated_relative = Path(image_id).with_suffix(".jpg")
                 annotated_path = run.path("annotated", *annotated_relative.parts)
@@ -372,6 +410,9 @@ def run_inference(
             "model": model_name,
             "classes": len(classes),
         }
+        if dedupe_value is not None:
+            summary["dedupe_iou"] = dedupe_value
+            summary["dedupe_removed"] = total_dedupe_removed
         payload: dict[str, Any] = {
             "schema": "odp.infer.v1",
             "run_id": run.run_id,
@@ -394,6 +435,9 @@ def run_inference(
             "images": records,
             "summary": summary,
         }
+        if dedupe_value is not None:
+            payload["dedupe_iou"] = dedupe_value
+            payload["dedupe_removed"] = total_dedupe_removed
         write_json(run.path("detections.json"), payload)
         atomic_write_text(run.path("report.md"), _render_report(payload))
         run.summary.update(
@@ -407,4 +451,6 @@ def run_inference(
                 "save_annotated": bool(save_annotated),
             }
         )
+        if dedupe_value is not None:
+            run.summary["dedupe_removed"] = total_dedupe_removed
     return {"dataset": dataset, "run_id": run.run_id, "run_dir": run.dir, "payload": payload}

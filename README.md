@@ -2,7 +2,7 @@
 
 面向盲校教师、盲文教育工作者和盲文资料整理人员的盲文识别、转写、校对与作业批改系统。项目在 ODPlatform 通用视觉平台的基础上扩展：用 YOLO 检测盲文盲符（2×3 点阵单元格），结合现行盲文规则、中文候选与人工校对，完成“拍照/上传 → 图像预处理 → 盲符检测 → 盲文转写 → 中文校对 → 作业批改 → 统计导出”的完整流程。
 
-> **当前状态：阶段 0、阶段 1、阶段 2 已完成，阶段 3 的前三步已完成。** 已完成 D2 COCO 补全、DSBI/Angelina 读取与 YOLO 转换（真实数据审计通过）、D3 按官方清单划分并生成带 `data.yaml` 的 YOLO 训练目录、D4 数据质检（两份真实数据均 0 个错误）；阶段 2 已完成 YOLO11n 640 基线及分辨率/增强/学习率/轮数对照、YOLO26n 架构对照、Angelina 辅助训练对照、MLflow 实验追踪（9 个 run）、验证集选优归档与独立测试集评估一次。生产模型 `braille-yolo` 为 YOLO11n + Angelina train 辅助训练：验证集 mAP50 0.4922 / mAP50-95 0.3591；独立测试集 mAP50 0.4682 / mAP50-95 0.3405，阈值 0.15 下 P=0.4743、R=0.8971、F1=0.6206。阶段 3 第一步已提供 `odp infer run`（单图/文件夹 → 盲符框、类别、置信度、阅读顺序与标注图）；第 2 步已提供 `odp braille preprocess`（图像预处理与质量校验报告）；第 3 步已提供 `odp braille transcribe`（现行盲文规则解码 + 本地词频/声调中文候选 + 教材词句加权，未知/歧义/低频处标可疑）。**真实端到端转写文本当前尚不可用**：示例页推理 959 框 / 503 标注，上游误检使转写文本失真；本模块只验证了规则行为与 GT 直接解码案例，不宣称中文准确率。校对、教材库、作业批改、导出、Web 业务功能与端到端系统仍待后续阶段实现。阶段进度与实验记录见 [docs/progress.md](docs/progress.md)。
+> **当前状态：阶段 0、阶段 1、阶段 2、阶段 3 已完成（阶段 4/5 的 Web 与业务功能未开始）。** 已完成 D2 COCO 补全、DSBI/Angelina 读取与 YOLO 转换（真实数据审计通过）、D3 按官方清单划分并生成带 `data.yaml` 的 YOLO 训练目录、D4 数据质检（两份真实数据均 0 个错误）；阶段 2 已完成 YOLO11n 640 基线及分辨率/增强/学习率/轮数对照、YOLO26n 架构对照、Angelina 辅助训练对照、MLflow 实验追踪（9 个 run）、验证集选优归档与独立测试集评估一次。生产模型 `braille-yolo` 为 YOLO11n + Angelina train 辅助训练：验证集 mAP50 0.4922 / mAP50-95 0.3591；独立测试集 mAP50 0.4682 / mAP50-95 0.3405，阈值 0.15 下 P=0.4743、R=0.8971、F1=0.6206。阶段 3 已提供：`odp infer run`（单图/文件夹 → 盲符框、类别、置信度、阅读顺序与标注图，含可选重复框抑制）、`odp braille preprocess`（图像预处理与质量校验报告）、`odp braille transcribe`（现行盲文规则解码 + 本地词频/声调中文候选 + 教材词句加权，未知/歧义/低频处标可疑）、`odp braille pipeline`（预处理→推理→转写→校对模板→导出的一次性链路）、`odp braille proofread init/apply`（人工校对模板与保存已校对运行）和 `odp braille export`（TXT/Word/标注图导出，支持未校对与已校对稿）。**真实端到端转写文本质量仍不可验收**：示例页推理 956 框 / 503 标注，上游误检使转写文本失真；去重后处理仅抑制 3 个框，不能从根本上修复检测精度。本模块验证了规则行为、人工校对可改可导出与链路可运行，不宣称中文准确率。教材库、作业批改统计、登录权限与 Web 业务功能仍待阶段 4/5 实现。阶段进度、真实运行与限制见 [docs/progress.md](docs/progress.md)。
 
 ## 目标用户与核心能力
 
@@ -77,6 +77,14 @@ uv run odp braille preprocess --source "某目录" --recursive --max-side 1600 -
 # 阶段 3 第三步：把一次 infer 运行的检测结果转写为中文候选（可加教材词句/词句文件）
 uv run odp braille transcribe runs/dsbi/infer/20261229-182310-0042 --phrase "是一支" --phrase "晚上" --phrase "乡愁"
 
+# 阶段 3 收口：一条命令跑通 预处理→推理→转写→校对模板→导出（默认导出 txt,docx,images）
+uv run odp braille pipeline "data/processed/dsbi/convert/yolo/images/Massage/M+10+recto.jpg" --formats txt,docx,images --title "盲文识别结果"
+
+# 阶段 3 收口：只生成校对模板 / 编辑后保存为已校对运行 / 对已校对运行导出
+uv run odp braille proofread init dsbi/transcribe/20261229-220938-02a6
+uv run odp braille proofread apply dsbi/proofread/20261229-220950-de17 "校对后的proofread.json"
+uv run odp braille export dsbi/reviewed/20261229-221003-b785 --formats txt,docx,images --title "人工校对结果"
+
 # 查看 MLflow 实验（若服务尚未启动；从工作区根目录执行）
 uv run mlflow server --host 127.0.0.1 --port 5000 --backend-store-uri sqlite:///mlflow.db
 # 浏览器打开 http://127.0.0.1:5000/ ，实验名 braille-detection
@@ -93,13 +101,15 @@ uv run pytest
 
 `odp model compare` 按验证集指标（mAP50-95 → mAP50 → recall → precision）比较全部成功训练运行，输出 `models/dsbi/comparison.{md,json}`；`odp model build --config configs/models.yaml` 按门槛（mAP50≥0.45、mAP50-95≥0.30、recall≥0.70）选优，选择验证集 F1 最优阈值，归档为 `models/dsbi/braille-yolo/` 并生成 `model.pt`、`model.onnx`、`threshold.json`、`model.json`、模型卡与别名 `production`/`latest`；`odp eval run --part test --model production` 只对已归档最终模型评估一次并回写模型卡（再次执行会被拒绝）。当前生产模型来源为运行 `20261229-171922-5823`，最终结果与限制见 [docs/progress.md](docs/progress.md) 2.7–2.8 节及 `models/dsbi/braille-yolo/README.md`。
 
-`odp infer run <图片或文件夹>` 使用已归档模型（默认别名 `production`，也可传模型名或训练 run_id；未归档的训练 run 会被拒绝并提示先 `odp model build`）执行推理。模型路径、类别表、验证集选定的置信度阈值与输入尺寸取自模型卡，`--conf`、`--imgsz`、`--batch`、`--device`、`--max-det`、`--iou` 可临时覆盖；推理前校验 `model.pt` 的 SHA-256。输出写入 `runs/<数据集>/infer/<运行编号>/`：`detections.json`（逐框类别 `b01`–`b63`、点位 `dots`、置信度、坐标、行号与阅读顺序）、`report.md`、`annotated/`（在图上画框并标注类别编号；因盲符密集只写 `b36` 这类短标签，完整置信度见 JSON）以及 `run.json`/`config.yaml`。推理只输出“盲符检测 + 阅读顺序 + 标注图”，转写由下一步单独的 `odp braille transcribe` 完成；真实冒烟运行 `runs/dsbi/infer/20261229-182310-0042` 在 DSBI 验证页 `Massage/M+10+recto.jpg` 上以阈值 0.15 检出 959 个盲符、分 26 行（该页标注框 503 个，模型测试集预测/标注比约 1.89，原始预测存在较多误检）；结果字段、排序规则与限制见 [docs/progress.md](docs/progress.md) 3.1 节。
+`odp infer run <图片或文件夹>` 使用已归档模型（默认别名 `production`，也可传模型名或训练 run_id；未归档的训练 run 会被拒绝并提示先 `odp model build`）执行推理。模型路径、类别表、验证集选定的置信度阈值与输入尺寸取自模型卡，`--conf`、`--imgsz`、`--batch`、`--device`、`--max-det`、`--iou`、`--dedupe-iou` 可临时覆盖；推理前校验 `model.pt` 的 SHA-256。单步 `infer run` 默认不做额外的类别无关去重，指定 `--dedupe-iou 0.8` 时按置信度保留高分框并丢弃与之 IoU 超阈值的低分框（`odp braille pipeline` 默认启用该阈值，可用 `--dedupe/--no-dedupe` 控制）。输出写入 `runs/<数据集>/infer/<运行编号>/`：`detections.json`（逐框类别 `b01`–`b63`、点位 `dots`、置信度、坐标、行号与阅读顺序，启用去重时顶层含 `dedupe_removed`）、`report.md`、`annotated/`（在图上画框并标注类别编号；因盲符密集只写 `b36` 这类短标签，完整置信度见 JSON）以及 `run.json`/`config.yaml`。推理只输出“盲符检测 + 阅读顺序 + 标注图”，转写由下一步单独的 `odp braille transcribe` 或 `odp braille pipeline` 完成；阶段 3 收口后的真实冒烟（`runs/dsbi/infer/20261229-220932-2253`）在 DSBI 验证页 `Massage/M+10+recto.jpg` 上以阈值 0.15 检出 956 个盲符、分 26 行，去重抑制 3 个原始预测（该页标注框 503 个，模型测试集预测/标注比约 1.89，原始预测存在较多误检，简单去重不能解决）；结果字段、排序规则与限制见 [docs/progress.md](docs/progress.md) 3.1、3.4 节。
 
-`odp braille preprocess --source <图片或目录>` 输出质量报告与处理后图像（`before/`、`after/*_gray.png`、`*_enhanced.png`、`*_binary.png`、`preprocess.json`、`report.md`，运行目录 `runs/<数据集>/preprocess/<运行编号>/`）。`odp braille transcribe <推断运行引用> [--phrase ...] [--phrases 文件]` 读取 `detections.json`，按现行盲文规则解码并用本地中文词库/教材词句生成候选，产物为 `transcribe.json`、`transcription.txt`、`report.md`（运行目录 `runs/<数据集>/transcribe/<运行编号>/`）；未知点位输出 `〔?〕`，标点/同音/低频/切分歧义标为可疑。真实页冒烟见 progress.md 3.2–3.3：预处理页 `20261229-193230-3074` 通过、倾斜 0°；转写运行 `20261229-192940-a550` 生成完整但文本受上游 959 框误检影响基本不可用，**不是可验收的端到端转写**。规则细节、参考来源、GT 直接解码基准与限制见 [docs/design/braille.md](docs/design/braille.md)。
+`odp braille preprocess --source <图片或目录>` 输出质量报告与处理后图像（`before/`、`after/*_gray.png`、`*_enhanced.png`、`*_binary.png`、`preprocess.json`、`report.md`，运行目录 `runs/<数据集>/preprocess/<运行编号>/`）。`odp braille transcribe <推断运行引用> [--phrase ...] [--phrases 文件]` 读取 `detections.json`，按现行盲文规则解码并用本地中文词库/教材词句生成候选，产物为 `transcribe.json`、`transcription.txt`、`report.md`（运行目录 `runs/<数据集>/transcribe/<运行编号>/`）；未知点位输出 `〔?〕`，标点/同音/低频/切分歧义标为可疑。规则细节、参考来源、GT 直接解码基准与限制见 [docs/design/braille.md](docs/design/braille.md)。
+
+阶段 3 收口新增：`odp braille pipeline <图片或目录>` 在一次命令中串联预处理、推理、转写、生成校对模板和导出（各阶段仍各自写入独立 ODP 运行并打印各自运行引用；平台禁止嵌套运行，因此流水线不另建父运行目录；任一阶段失败时已完成运行保留并报错；可用 `--phrase/--phrases`、`--dedupe/--no-dedupe`、`--dedupe-iou`、`--formats`、`--title`、`--proofread/--no-proofread` 控制；`--no-proofread` 时直接导出自动转写稿）；`odp braille proofread init <transcribe-ref>` 重新生成可编辑模板，`proofread apply <proofread-ref> <edited.json>` 在校验后把修改与图片备注保存为 `runs/<数据集>/reviewed/<运行编号>/`（含 `reviewed.json`、`corrected.txt`、`report.md`）；`odp braille export <transcribe|proofread|reviewed-ref>` 导出 `txt`、`docx`、`images`（标注图），未校对稿标“未校对”，已校对稿写入备注、修改后正文与修改记录，`export.json`/`report.md` 记录来源阶段、状态、产物与修改。真实干净冒烟：`pipeline` 运行 `dsbi/preprocess/20261229-220921-0dd2` → `dsbi/infer/20261229-220932-2253` → `dsbi/transcribe/20261229-220938-02a6`（956 盲符、26 行、未知点位 14、可疑 token 115）→ `dsbi/proofread/20261229-220950-de17` → `dsbi/export/20261229-220950-7575`；在临时副本上改 2 行并写备注后 `proofread apply` → `dsbi/reviewed/20261229-221003-b785`，导出 `dsbi/export/20261229-221004-54f1`，脚本核验了 TXT 与 DOCX 的标题、来源、已校对状态、备注、两条修改与标注图。**自动文本仍受上游检测误检影响、不可直接验收**，校对是必需步骤；该链路不宣称中文准确率，也没有再次用独立测试集调参或重评。详见 [docs/progress.md](docs/progress.md) 3.4 节。
 
 `train run` 默认启用 MLflow 实验追踪（训练配置里 `mlflow: false` 可关闭）：实验名 `braille-detection`，run 名 `<配置名> (<ODP运行编号>)`，tags 里的 `odp.run_ref` 指向对应 `runs/` 目录；记录参数、逐轮指标（按 epoch 步进）、最佳/验证/63 类逐类指标，以及 `metrics.json`、`config.yaml`、`yolo/results.csv`、训练/验证曲线和 `best.pt`。默认把数据写到工作区根目录的 `mlflow.db`（SQLite）与 `mlruns/`；设置环境变量 `MLFLOW_TRACKING_URI=http://127.0.0.1:5000` 时直接写入该服务。`metrics.json` 与 `run.json` 的 `mlflow` 段会回写 `run_id` 等摘要；MLflow 不可用或写入失败只降级记录警告，不影响训练结果。历史 7 次训练已回填，加上 YOLO26n 与辅助训练共 9 个 run；生产模型卡引用来源 MLflow run `0a07c50c5ca242178fa36448745c6da3`。回填 run_id 对照和验证记录见 [docs/progress.md](docs/progress.md) 的 2.6 节；模型/评估设计见 [docs/design/model-and-eval.md](docs/design/model-and-eval.md)。
 
-当前已有推理、预处理与规则转写命令，但尚未接入汉字校对、教材库、作业批改、导出、Web 页面与后端业务接口；这些以及端到端联调将在后续阶段逐步加入。Web 前端已有可构建的骨架（`apps/web/`，后续阶段再补业务页面）。当前阶段不要按旧版 ODPlatform 教程的目录结构或命令查找功能。
+当前已有推理、预处理、规则转写、人工校对（JSON 模板/已校对运行）、TXT/Word/标注图导出和端到端命令流水线；但尚未接入教材库、作业批改统计、登录权限、Web 页面与后端业务接口，这些将在阶段 4/5 逐步加入。Web 前端已有可构建的骨架（`apps/web/`，后续阶段再补业务页面）。当前阶段不要按旧版 ODPlatform 教程的目录结构或命令查找功能。
 
 ```bash
 # 前端类型检查与生产构建（可选，开发环境准备）

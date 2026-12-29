@@ -1,17 +1,18 @@
-# 盲文预处理、规则解码与中文候选设计（阶段 3 第 2、3 步）
+# 盲文预处理、规则解码、校对与导出设计（阶段 3）
 
 ## 1. 范围与边界
 
-本设计对应阶段 3 的第 2、3 步：
+本设计对应阶段 3 的完整链路：
 
 - **第 2 步（图像预处理与质量校验）**：对单张或目录图片做灰度化、去噪、倾斜校正、对比度与凸点增强、二值化，并给出可复核的清晰度、亮度、对比度、分辨率、倾斜角与极性报告。
 - **第 3 步（盲文规则解码与中文转写）**：读取一次 `odp infer run` 的输出，按现行盲文规则把 63 类盲符还原为音节、声调、数字、标点，再用本地中文词库与教材词句加权生成中文候选，低置信/歧义/未知处标为可疑。
+- **第 4 步（阶段 3 收口）**：推理重复框后处理（`infer/postprocess.py`）、端到端流水线（`pipeline.py`）、人工校对模板/保存（`proofread.py`）以及 TXT/Word/标注图导出（`export.py`），并提供 `odp braille pipeline/proofread/export` 子命令与真实运行验证。
 
 **不做的事**：
 
 - 不声称“任意新照片 100% 自动转写”；同音字、省写、标点缺失和上游误检都会造成错误，必须保留人工校对。
 - 不把未核实的盲文点位硬编码成看似确定的文字；未确认的点位输出 `〔?〕` 并标为可疑。
-- 目前 `odp braille transcribe` 只接 `infer` 运行记录；预处理尚未自动串入 `infer run`（后续在 Web 流程/阶段 4 统一接入）。
+- 自动转写文本仍受上游检测误检影响，当前**不是可验收的端到端中文准确率**；`odp braille pipeline` 已把预处理、推理、转写、校对模板和导出串联为一条命令，但 Web 页面、教材库与作业批改统计仍属阶段 4/5。
 
 ## 2. 模块与数据流
 
@@ -22,13 +23,21 @@
 | `src/odplatform/braille/decode.py` | 检测记录 → 行内盲符单元 → 音节/声调/数字/标点/未知 token；简写、变读、省写切分；行内排序与可疑标记 |
 | `src/odplatform/braille/chinese.py` | 本地 jieba 词频 + pypinyin 声调词级索引、逐行 Viterbi、教材词句加权、`mo/me` 变体与切分备选 |
 | `src/odplatform/braille/service.py` | 预处理运行、转写运行、产物写入、报告生成、运行记录接入 |
+| `src/odplatform/braille/artifacts.py` | 解析运行引用、读取运行记录、定位原图/标注图，供流水线、校对与导出共享 |
+| `src/odplatform/braille/proofread.py` | 生成人工校对模板；严格校验后保存逐行修改与图片备注为 `reviewed` 运行 |
+| `src/odplatform/braille/export.py` | 从 `proofread`/`reviewed` 运行导出 TXT、Word（.docx）与标注图，记录状态、备注与修改 |
+| `src/odplatform/braille/pipeline.py` | 顺序编排预处理→推理→转写→校对模板→导出，各阶段各自写入独立 ODP 运行；流水线本身不另建父运行（平台禁止嵌套运行） |
+| `src/odplatform/infer/postprocess.py` | 类别无关的重复检测框抑制，在 `infer run` 中默认启用，可配置 IoU/关闭 |
 | `src/odplatform/braille/errors.py` | `BrailleError`、`BrailleInputError`、`BrailleDecodeError` 等错误 |
-| `src/odplatform/cli/braille_cmd.py` | `odp braille preprocess` 与 `odp braille transcribe` 参数解析 |
+| `src/odplatform/cli/braille_cmd.py` | `odp braille preprocess/transcribe/pipeline/proofread/export` 参数解析 |
 
 ```text
 图片 → preprocess.py（质量报告 + 原图/灰度/增强/二值图）
-     → [YOLO 推理，当前分开执行] → runs/<数据集>/infer/<运行编号>/detections.json
+     → infer（YOLO 检测 + 重复框抑制）→ runs/<数据集>/infer/<运行编号>/detections.json
      → decode.py（行内盲符单元 → token） → chinese.py（逐行候选） → transcribe 运行目录
+     → proofread.py（生成可编辑模板；人工修改后 apply → reviewed 运行）
+     → export.py（TXT / Word / 标注图）
+（`odp braille pipeline` 将上述阶段一次串联，并逐阶段写入 ODP 运行记录）
 ```
 
 ## 3. 图像预处理与质量校验
@@ -108,23 +117,36 @@ uv run odp braille preprocess --source "某目录" --recursive --max-side 1600 -
 # 转写一次推理运行（可加 --phrase / --phrases）
 uv run odp braille transcribe runs/dsbi/infer/20261229-182310-0042 \
   --phrase "是一支" --phrase "晚上" --phrase "乡愁"
+
+# 一次跑通预处理→推理→转写→校对模板→导出
+uv run odp braille pipeline "data/processed/dsbi/convert/yolo/images/Massage/M+10+recto.jpg" \
+  --formats txt,docx,images --title "盲文识别结果"
+
+# 单独生成校对模板 / 保存人工修改 / 导出已校对结果
+uv run odp braille proofread init dsbi/transcribe/20261229-220938-02a6
+uv run odp braille proofread apply dsbi/proofread/20261229-220950-de17 "校对后的proofread.json"
+uv run odp braille export dsbi/reviewed/20261229-221003-b785 --formats txt,docx,images --title "人工校对结果"
 ```
 
 - 预处理运行目录 `runs/<数据集>/preprocess/<运行编号>/`：`preprocess.json`（schema `odp.braille.preprocess.v1`，每图参数、质量指标、问题列表、产物相对路径）、`report.md`、`before/`、`after/`、`config.yaml`、`run.json`、`run.log`。
 - 转写运行目录 `runs/<数据集>/transcribe/<运行编号>/`：`transcribe.json`（逐图行文本、盲符数、行数、未知点位、可疑数、算法说明）、`transcription.txt`、`report.md`（方法、限制、逐图文本、可疑位置及原因）、`config.yaml`、`run.json`、`run.log`。
+- 校对模板运行目录 `runs/<数据集>/proofread/<运行编号>/`：`proofread.json`（逐图 `original_text`、`lines[]` 可编辑 `text` 与只读结构字段、`suspicious`、图片 `notes`、校对说明）、`proofread.md`、`report.md`、`run.json`、`config.yaml`、`run.log`；`proofread apply` 校验图片/行结构后写入 `runs/<数据集>/reviewed/<运行编号>/`，含 `reviewed.json`、`corrected.txt`、`report.md` 与修改记录 `changes`。
+- 导出运行目录 `runs/<数据集>/export/<运行编号>/`：按 `--formats` 生成 `transcription.txt`、`transcription.docx`、`annotated/`（从推理运行 `link_or_copy` 标注图），以及 `export.json`（`status=unreviewed|reviewed`、`source_stage=transcribe|proofread|reviewed`、来源引用、产物、修改与备注）、`report.md`。
+- 流水线本身不创建运行目录（ODPlatform 的运行不能嵌套，各阶段各自通过 `start_run` 记录）；`odp braille pipeline` 在标准输出依次打印预处理/推理/转写/校对/导出运行引用与导出路径，任一阶段失败时已完成阶段保留并以错误退出。导出默认 `txt,docx,images`，也可 `--formats` 自选；`--no-proofread` 时跳过校对模板，直接导出自动转写稿。
 - 图像输出经 `atomic_write_bytes` 原子写入；所有运行均走 `start_run`，不会写真实工作区以外的路径。
 
 ## 7. 验证记录与已知限制（如实）
 
-- 自动化：`tests/braille` **35 passed**（预处理 13 条、解码 12 条、中文 10 条），全量 `pytest` **651 passed、3 skipped**（3 个为 Windows 创建符号链接权限不足，与本模块无关）；`ruff format --check`、`ruff check`、`uv lock --check` 通过。
+- 自动化：全量 `pytest` **726 passed、3 skipped**（3 个为 Windows 创建符号链接权限不足，与本模块无关）；阶段 3 收口新增 9 个测试文件覆盖推理去重与 CLI 参数、运行引用解析、校对模板/修改校验与备注、TXT/Word 内容与已校对状态、流水线编排与失败中止、逐行文本一致性等；`ruff format`、`ruff check`、`uv lock --check` 通过。
 - 真实预处理：修复后 `20261229-193230-3074` 质量通过、0° 校正；首轮 `20261229-192936-98d1` 的 −8° 误判已修复并保留为排查记录。
-- 真实端到端（推理→转写）：`odp braille transcribe dsbi/infer/20261229-182310-0042 --phrase ...` → `runs/dsbi/transcribe/20261229-192940-a550`，1 图、959 盲符、26 行、未知点位 14、可疑 token 116。**输出文本基本不可用**（例如“发扬，日按恩万了…”），直接原因是该页上游推理 959 框 / 503 GT（模型生产阈值下精确率 P≈0.47），大量重复/误检音节进入转写。这不是转写规则单独能修复的，后续需先降低误检或在校对/候选阶段做去重。
+- 真实端到端（阶段 3 收口，推理→去重→转写→校对→导出）：`odp braille pipeline ...` → preprocess `dsbi/preprocess/20261229-220921-0dd2`、infer `dsbi/infer/20261229-220932-2253`（956 盲符、去重抑制 3 个原始预测、26 行）、transcribe `dsbi/transcribe/20261229-220938-02a6`（未知点位 14、可疑 token 115）、proofread `dsbi/proofread/20261229-220950-de17`（26 行、可疑行 25）、export `dsbi/export/20261229-220950-7575`（TXT/Word/标注图，`status=unreviewed`）。复制模板到临时目录改 2 行并写备注后 `proofread apply` → `dsbi/reviewed/20261229-221003-b785`（修改 2 行、保留备注），再导出 `dsbi/export/20261229-221004-54f1`（`status=reviewed`，TXT/DOCX 均包含修改，DOCX 35 个非空段落与标题/来源/状态/备注/修改记录已脚本核验，标注图存在）。**自动转写文本仍不可验收**：该页 956 框 / 503 GT，生产模型验证集 P=0.4787 / R=0.9213 / F1=0.6301，去重仅抑制 3 框；简单偏移过滤、增大输入尺寸/TTA 等临时实验均不能显著改善（结果见 progress.md 3.4 与排查记录）。旧运行 `20261229-192940-a550`（959 框、修复逐行文本一致性问题前生成）仅留作排查记录。
+- 逐行一致性：修复孤立声调 token 在行文本中丢失 `〔?〕` 的问题后，`transcribe.json` 图片级 `text` 等于各行 `text` 以换行拼接（真实运行 26 行/889 字符），`proofread.json` 的 `original_text` 与之一致，TXT 与 DOCX 的编辑内容一致。
 - GT 直接解码（仅评估规则/候选，**非模型实测，不能当作系统准确率**）：对 DSBI 验证页 `SVNGCB1+11+recto`（《乡愁》）的原始标注按 (行, 列) 排序后解码，加教材短语，前 10 行大体得到“乡愁 / 席慕蓉 / 故乡的歌是一支清远的笛 / 总在有月亮的晚上响起 / … / 乡愁是一棵没有年轮的树 / 永不老去”。仍有错字/漏字（如“怅惘”处 DSBI 原始标注写为 `ch`+去声、缺 `ang` 韵母；“手掌”“残损”等段落也有原始标注/规则问题），后文练习段误差更大。**DSBI 没有中文标准转写文本，因此无法计算可复现的汉字准确率；本模块只验证了规则行为与案例，不宣称中文准确率。**
 - 解码规则仍有未核实项：7 个点位模式未在样本中确认，当前输出 `〔?〕`（如 b24、b36、b08、b32 等在不同上下文的含义）；`(5,6)` 句号、`(4,5)` 引号、`(3,6)` 的作用是样本观察/初步映射，不是完整《现行盲文》规范覆盖；数字/字母/更复杂标点仅做样本内验证。
-- 已知数据/模型限制会传导到转写：DSBI 原始标注的缺 `ang` 类错误、模型 FP 偏高、标点与声调位置解析不完整、未做跨框去重/置信度二次筛选。
+- 已知数据/模型限制会传导到转写：DSBI 原始标注的缺 `ang` 类错误、模型 FP 偏高、标点与声调位置解析不完整；去重只覆盖少量高重叠框，未做置信度二次筛选。
 
 ## 8. 后续接入点
 
-- Web 流程（阶段 4/5）：上传 → 预处理（展示质量报告/重拍提示）→ 推理 → 转写 → 校对页展示原文/转写/可疑 token（`transcribe.json` 的 `suspicious`/`reasons`）→ 人工修改与重新识别 → 批改/教材/统计。
+- Web 流程（阶段 4/5）：上传 → 预处理（展示质量报告/重拍提示）→ 推理 → 转写 → 校对页展示原文/转写/可疑 token（`transcribe.json` 的 `suspicious`/`reasons`，或 `proofread.json`/`reviewed.json`）→ 人工修改与重新识别 → 批改/教材/统计。当前 CLI 已提供与后续 Web 对应的 `pipeline`、`proofread init/apply`、`export` 服务接口与数据结构。
 - 教材库的偏好词句直接传给 `transcribe_run(..., preferred_phrases=...)`；数字/字母/标点规则表继续随教材样本补全，未确认项继续显式标记可疑而非猜测。
-- 推理去重、置信度再筛选、跨行排序稳健化需在阶段 4 前评估，否则端到端文本质量会受上游检测主导。
+- 推理去重已实现（`odp braille pipeline` 默认启用类别无关 IoU 0.8；单步 `odp infer run` 需显式传 `--dedupe-iou`），但只解决少量重叠框；置信度再筛选、模型误检与跨行排序稳健化仍是后续质量改进重点，需在验证集上研究，不能再用已用过的独立测试集调参或重评。

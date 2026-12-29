@@ -9,7 +9,7 @@
 | 0 备份、清理、文档骨架、环境基线 | 已完成 | 迁移、备份、新文档、CUDA/依赖、YOLO 权重、Web 构建、基线测试与首提交均已完成 |
 | 1 数据接入、划分与质检 | 已完成 | D2 COCO、DSBI/Angelina 读取与 YOLO 转换、D3 划分、D4 质检均已完成；两份真实数据质检 0 错误 |
 | 2 YOLO 训练与对比 | 已完成 | YOLO11n 640 基线及分辨率/增强/学习率/轮数对照；YOLO26n 与 Angelina 辅助训练对照；MLflow 9 个 run（2.6–2.7）；生产模型 `braille-yolo` 归档与独立测试集评估一次（2.8：验证 mAP50 0.4922、测试 mAP50 0.4682 / mAP50-95 0.3405，阈值 0.15 下 F1 0.6206） |
-| 3 D5–D8 平台链路 | 进行中 | 已完成第一步最小推理闭环（3.1：`odp infer run`，输出盲符框/类别/置信度/阅读顺序/标注图）；预处理、盲文转写、导出与 Web 应用待后续步骤 |
+| 3 D5–D8 平台链路 | 已完成 | 最小推理闭环（3.1 `odp infer run`）、预处理与质量校验（3.2）、现行盲文规则解码与中文候选（3.3）、推理去重后处理、端到端流水线、人工校对与 TXT/Word/标注图导出（3.4）；自动化测试全绿，真实端到端链路已跑通；转写文本质量仍受上游检测误检限制（如实记录，不宣称中文准确率）；Web 与教材库/作业批改等业务留在阶段 4/5 |
 | 4 后端/数据库/权限/中文 | 未开始 | FastAPI、SQLite、RBAC、预处理/解码/中文/教材 |
 | 5 响应式 Web 八项功能 | 未开始 | 手机 + 电脑浏览器 |
 | 6 联调、测试与演示 | 未开始 | 端到端演示与回归 |
@@ -385,3 +385,25 @@ uv run odp data split angelina   → runs/angelina/data/20261229-113451-8411/
 - **测试与检查**：`tests/braille` 35 passed（预处理 13、解码 12、中文 10；中文覆盖“什么”多音、教材词句“诗人”、未知点位可疑、`mo/me`、`是一支` 的 `sh+i` 切分、`有月亮的晚上` 的 `d+uan` 切分）；全量 `pytest` 651 passed、3 skipped；`ruff format --check`（168 files）、`ruff check`、`uv lock --check` 通过。
 - **已知限制**：① 真实端到端文本受上游推理误检影响严重，当前不能作为可验收转写；② 点位表/标点仍有未核实项，未确认点输出 `〔?〕`；`(5,6)` 句号、`(4,5)` 引号、`(3,6)` 是样本观察/初步映射；③ 同音字、省写、标点缺失导致人工校对不可省；④ 未做跨框去重/置信度二次筛选、未接教材库数据、未接 Web/校对/导出；⑤ 真实预处理仅 1 页，一般化未验证。
 - **下一步（待用户指定）**：阶段 3 后续步骤或阶段 4/5（导出、后端/Web、校对、批改、教材库等）；端到端可用性优先需要解决推理误检/去重与校对交互。
+
+### 3.4 阶段 3 收口：推理去重、统一流水线、人工校对与导出（2026-12-29）
+
+- **范围**：用户要求“把第三阶段全完成”。在 3.1–3.3 的基础上补齐可复用的工程链路：推理重复框后处理、一次命令串联预处理→推理→转写→校对模板→导出、人工校对与已校对运行导出、对应 CLI 与测试；不把 Web/API/权限、教材库、作业批改统计等阶段 4/5 的独立业务提前塞进本阶段。
+- **新增/修改代码**：
+  - `src/odplatform/infer/postprocess.py`：`suppress_duplicate_predictions` 做类别无关的贪心重复框抑制（按置信度降序、IoU 超过阈值则丢弃低分框）。`run_inference` 提供可选的 `dedupe_iou` 参数（不传则不做该后处理）；单步 `infer run` 新增 `--dedupe-iou`（默认不启用），`odp braille pipeline` 则默认启用 0.8 并提供 `--dedupe/--no-dedupe`；`detections.json`/`report.md` 记录 `dedupe_removed`。该后处理只降低少量重叠框，不能解决上游约 2 倍的误检（见下），不重建/重训模型，不重新评估测试集。
+  - `src/odplatform/braille/artifacts.py`：集中解析 `runs/...` 全路径与阶段相对引用，读取运行记录、定位原始/标注图，供流水线、校对与导出复用。
+  - `src/odplatform/braille/proofread.py`：`create_proofread` 从 transcribe 运行生成逐图/逐行可编辑 `proofread.json`（保留 `id/line/suspicious/original` 等结构字段与说明）；`apply_proofread` 严格校验图片集合、行数与结构，只接受 `lines[].text` 与图片 `notes` 的修改，生成 `reviewed` 运行（`reviewed.json`、`corrected.txt`、`report.md`，记录 `changes`）；空文本/孤立声调等使用 `〔?〕` 占位并与原文本保持逐行一致。
+  - `src/odplatform/braille/export.py`：`export_transcription` 可导出 `transcribe`（自动转写稿）、`proofread`（未校对模板）或 `reviewed`（已校对稿）运行，支持 `txt`、`docx`、`images`（标注图）任意组合；核对 `reviewed` 与对应 `proofread` 的图片/行结构，TXT 与 Word 输出相同文本，Word 含标题、来源运行、稿件状态（已校对/未校对）、模型、备注、校对后正文与修改记录；`export.json`/`report.md` 记录来源阶段、状态、产物与修改。图片仍通过 `link_or_copy` 进入导出目录。
+  - `src/odplatform/braille/pipeline.py`：`run_pipeline` 顺序执行预处理→推理→转写→校对模板→导出，各阶段仍各自通过 `start_run` 写入独立 ODP 运行并返回运行引用（平台禁止嵌套运行，因此流水线本身不另建运行目录）；任一阶段抛错时已完成阶段保留，CLI 以失败退出并指出失败命令，不把半成品说成成功。
+  - `src/odplatform/braille/service.py`：转写图片级 `text` 与逐行 `lines[].text` 统一用 `render_text`/`UNKNOWN_TEXT`，修复孤立声调 token 在行文本中被丢失导致校对原文本与可编辑行不一致的问题；该修复后的新运行作为当前有效冒烟记录，修复前的旧运行仅留作排查。
+  - CLI：`odp braille pipeline <source>`、`odp braille proofread init <transcribe-ref>`、`odp braille proofread apply <proofread-ref> <edited.json>`、`odp braille export <proofread|reviewed-ref> --formats txt,docx,images --title ...`；`odp braille preprocess`、`transcribe`、`infer run` 保持兼容。
+- **测试**：新增 `tests/infer/test_postprocess.py`、`test_service_dedupe.py`、`test_cli_dedupe.py`、`tests/braille/test_artifacts.py`、`test_proofread.py`、`test_export.py`、`test_pipeline.py`、`test_cli_stage3.py`、`test_service_line_consistency.py` 等覆盖去重（含交叠框/不同类/阈值边界）、引用解析、校对结构校验与改行/备注、TXT/Word 内容与已校对状态、流水线参数透传/失败中止、CLI 输出、逐行文本一致性。
+- **真实端到端冒烟（生产模型；DSBI 验证页 `Massage/M+10+recto.jpg`，不使用测试页）**：
+  - `uv run odp braille pipeline "data/processed/dsbi/convert/yolo/images/Massage/M+10+recto.jpg" --formats txt,docx,images --title "阶段三端到端冒烟（校对前）"` 成功一次完成：预处理 `dsbi/preprocess/20261229-220921-0dd2`（1 张通过）、推理 `dsbi/infer/20261229-220932-2253`（检出 956 个盲符，去重抑制 3 个原始预测）、转写 `dsbi/transcribe/20261229-220938-02a6`（956 盲符、26 行、未知点位 14、可疑 token 115）、校对稿 `dsbi/proofread/20261229-220950-de17`（1 张、26 行、可疑行 25）、导出 `dsbi/export/20261229-220950-7575`（`transcription.txt`、`transcription.docx`、`annotated/M+10+recto.jpg`；`export.json.status=unreviewed`、`source_stage=proofread`）。
+  - 人工校对演练：把模板复制到系统临时目录，修改第 1 行正文并替换第 2 行首个未知占位为人工核对后的“已核”，填写图片备注，执行 `odp braille proofread apply dsbi/proofread/20261229-220950-de17 <edited.json>` → `dsbi/reviewed/20261229-221003-b785`（1 张、26 行、修改 2 行、保留备注）；再导出 `dsbi/export/20261229-221004-54f1`（`status=reviewed`、`source_stage=reviewed`，TXT 与 DOCX 均包含两处修改，DOCX 共 35 个非空段落，标题/来源运行/已校对状态/模型/备注/修改记录及两条修改后正文均已脚本核验；标注图存在且非空）。
+  - 文本一致性核验：转写图片级 `text` 与逐行拼接一致（26 行、889 字符）；校对稿 `original_text` 与转写 `text` 一致；TXT/DOCX 的编辑内容一致。真实预处理 0° 倾斜校正、质量通过。
+- **验证与检查**：`uv run --no-sync ruff format`（183 files left unchanged）、`ruff check` 通过；全量 `pytest -q` 为 **726 passed、3 skipped**（3 个为 Windows 符号链接权限跳过）；`git diff`/`git status` 确认只含本轮代码、测试与文档改动。
+- **如实结论与限制**：
+  - 阶段 3 的平台链路已经工程闭环：`odp braille pipeline` 一条命令能生成预处理报告、检测结果、规则转写、可编辑校对稿，并支持人工修改后的 Word/TXT/标注图导出；所有阶段均保留 ODP 运行记录。但**自动转写文本质量仍不可验收**：该页 956 检出 vs 原始标注 503 框，生产模型验证集 P=0.4787 / R=0.9213 / F1=0.6301；去重仅抑制 3 个框，简单偏移过滤/增大输入尺寸/TTA 等临时实验均不能显著改善（详见本轮排查记录），要提升准确率需重新训练/改进模型与数据，不能靠后处理伪装。真实冒烟文本仍是乱码化候选（仅验证链路可用与人工校对可改、可导出），本阶段不宣称中文准确率，也**未再次使用独立测试集调参或重评**。
+  - 未核对标点/数字规则、同音字、上游误检仍会导致可疑行（本页 25/26 行）；人工校对为必经步骤。教材库（含偏好词句持久化）、作业批改统计、登录权限与 Web 页面属于阶段 4/5，尚未开始。
+- **下一步**：阶段 4（FastAPI/SQLite/权限/上传与识别接口）与阶段 5（响应式 Web 八项功能）；若继续提升转写质量，优先在验证集上研究检测误检（模型/数据/阈值），再扩充盲文标点与教材词句，不建议继续对当前生产模型做过拟合式后处理。
