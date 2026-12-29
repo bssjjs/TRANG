@@ -2,7 +2,7 @@
 
 面向盲校教师、盲文教育工作者和盲文资料整理人员的盲文识别、转写、校对与作业批改系统。项目在 ODPlatform 通用视觉平台的基础上扩展：用 YOLO 检测盲文盲符（2×3 点阵单元格），结合现行盲文规则、中文候选与人工校对，完成“拍照/上传 → 图像预处理 → 盲符检测 → 盲文转写 → 中文校对 → 作业批改 → 统计导出”的完整流程。
 
-> **当前状态：阶段 0、阶段 1、阶段 2 已完成。** 已完成 D2 COCO 补全、DSBI/Angelina 读取与 YOLO 转换（真实数据审计通过）、D3 按官方清单划分并生成带 `data.yaml` 的 YOLO 训练目录、D4 数据质检（两份真实数据均 0 个错误）；阶段 2 已完成 YOLO11n 640 基线及分辨率/增强/学习率/轮数对照、YOLO26n 架构对照、Angelina 辅助训练对照、MLflow 实验追踪（9 个 run）、验证集选优归档与独立测试集评估一次。生产模型 `braille-yolo` 为 YOLO11n + Angelina train 辅助训练：验证集 mAP50 0.4922 / mAP50-95 0.3591；独立测试集 mAP50 0.4682 / mAP50-95 0.3405，阈值 0.15 下 P=0.4743、R=0.8971、F1=0.6206。Web 业务功能与端到端系统待阶段 3 以后实现；阶段进度与实验记录见 [docs/progress.md](docs/progress.md)。
+> **当前状态：阶段 0、阶段 1、阶段 2 已完成，阶段 3 第一步（最小推理闭环）已完成。** 已完成 D2 COCO 补全、DSBI/Angelina 读取与 YOLO 转换（真实数据审计通过）、D3 按官方清单划分并生成带 `data.yaml` 的 YOLO 训练目录、D4 数据质检（两份真实数据均 0 个错误）；阶段 2 已完成 YOLO11n 640 基线及分辨率/增强/学习率/轮数对照、YOLO26n 架构对照、Angelina 辅助训练对照、MLflow 实验追踪（9 个 run）、验证集选优归档与独立测试集评估一次。生产模型 `braille-yolo` 为 YOLO11n + Angelina train 辅助训练：验证集 mAP50 0.4922 / mAP50-95 0.3591；独立测试集 mAP50 0.4682 / mAP50-95 0.3405，阈值 0.15 下 P=0.4743、R=0.8971、F1=0.6206。阶段 3 第一步已提供 `odp infer run`（单图/文件夹 → 盲符框、类别、置信度、阅读顺序与标注图）；盲文到汉字转写、校对、批改、导出、Web 业务功能与端到端系统待后续阶段实现。阶段进度与实验记录见 [docs/progress.md](docs/progress.md)。
 
 ## 目标用户与核心能力
 
@@ -66,6 +66,10 @@ uv run odp model build --config configs/models.yaml
 # 阶段 2：对已归档的最终模型在独立测试集上评估一次（再次执行会被拒绝）
 uv run odp eval run --part test --model production --config configs/models.yaml
 
+# 阶段 3 第一步：用已归档模型推理（单图或文件夹；可加 --no-save-annotated 关闭标注图）
+uv run odp infer run "data/processed/dsbi/convert/yolo/images/Massage/M+10+recto.jpg"
+uv run odp infer run "data/processed/dsbi/convert/yolo/images/Massage" --model production --no-save-annotated
+
 # 查看 MLflow 实验（若服务尚未启动；从工作区根目录执行）
 uv run mlflow server --host 127.0.0.1 --port 5000 --backend-store-uri sqlite:///mlflow.db
 # 浏览器打开 http://127.0.0.1:5000/ ，实验名 braille-detection
@@ -82,9 +86,11 @@ uv run pytest
 
 `odp model compare` 按验证集指标（mAP50-95 → mAP50 → recall → precision）比较全部成功训练运行，输出 `models/dsbi/comparison.{md,json}`；`odp model build --config configs/models.yaml` 按门槛（mAP50≥0.45、mAP50-95≥0.30、recall≥0.70）选优，选择验证集 F1 最优阈值，归档为 `models/dsbi/braille-yolo/` 并生成 `model.pt`、`model.onnx`、`threshold.json`、`model.json`、模型卡与别名 `production`/`latest`；`odp eval run --part test --model production` 只对已归档最终模型评估一次并回写模型卡（再次执行会被拒绝）。当前生产模型来源为运行 `20261229-171922-5823`，最终结果与限制见 [docs/progress.md](docs/progress.md) 2.7–2.8 节及 `models/dsbi/braille-yolo/README.md`。
 
+`odp infer run <图片或文件夹>` 使用已归档模型（默认别名 `production`，也可传模型名或训练 run_id；未归档的训练 run 会被拒绝并提示先 `odp model build`）执行推理。模型路径、类别表、验证集选定的置信度阈值与输入尺寸取自模型卡，`--conf`、`--imgsz`、`--batch`、`--device`、`--max-det`、`--iou` 可临时覆盖；推理前校验 `model.pt` 的 SHA-256。输出写入 `runs/<数据集>/infer/<运行编号>/`：`detections.json`（逐框类别 `b01`–`b63`、点位 `dots`、置信度、坐标、行号与阅读顺序）、`report.md`、`annotated/`（在图上画框并标注类别编号；因盲符密集只写 `b36` 这类短标签，完整置信度见 JSON）以及 `run.json`/`config.yaml`。当前只做“盲符检测 + 阅读顺序 + 标注图”，**不做盲文到汉字的转写**；真实冒烟运行 `runs/dsbi/infer/20261229-182310-0042` 在 DSBI 验证页 `Massage/M+10+recto.jpg` 上以阈值 0.15 检出 959 个盲符、分 26 行（该页标注框 503 个，模型测试集预测/标注比约 1.89，原始预测存在较多误检，转写阶段需结合置信度与上下文处理）；结果字段、排序规则与限制见 [docs/progress.md](docs/progress.md) 3.1 节。
+
 `train run` 默认启用 MLflow 实验追踪（训练配置里 `mlflow: false` 可关闭）：实验名 `braille-detection`，run 名 `<配置名> (<ODP运行编号>)`，tags 里的 `odp.run_ref` 指向对应 `runs/` 目录；记录参数、逐轮指标（按 epoch 步进）、最佳/验证/63 类逐类指标，以及 `metrics.json`、`config.yaml`、`yolo/results.csv`、训练/验证曲线和 `best.pt`。默认把数据写到工作区根目录的 `mlflow.db`（SQLite）与 `mlruns/`；设置环境变量 `MLFLOW_TRACKING_URI=http://127.0.0.1:5000` 时直接写入该服务。`metrics.json` 与 `run.json` 的 `mlflow` 段会回写 `run_id` 等摘要；MLflow 不可用或写入失败只降级记录警告，不影响训练结果。历史 7 次训练已回填，加上 YOLO26n 与辅助训练共 9 个 run；生产模型卡引用来源 MLflow run `0a07c50c5ca242178fa36448745c6da3`。回填 run_id 对照和验证记录见 [docs/progress.md](docs/progress.md) 的 2.6 节；模型/评估设计见 [docs/design/model-and-eval.md](docs/design/model-and-eval.md)。
 
-Web 前端已有可构建的骨架（`apps/web/`，后续阶段再补业务页面）；后端业务接口、推理/导出应用与端到端联调将在后续阶段逐步加入。当前阶段不要按旧版 ODPlatform 教程的目录结构或命令查找功能。
+推理结果目前只输出盲符级检测与标注，不包含盲文转写、汉字校对、作业批改或 Web 页面；这些功能以及后端业务接口、导出应用、端到端联调将在后续阶段逐步加入。Web 前端已有可构建的骨架（`apps/web/`，后续阶段再补业务页面）。当前阶段不要按旧版 ODPlatform 教程的目录结构或命令查找功能。
 
 ```bash
 # 前端类型检查与生产构建（可选，开发环境准备）
@@ -97,7 +103,7 @@ npm run build
 
 ```text
 ODPlatform/
-├─ src/odplatform/       # Python 代码：common、reset、data、train、model、eval 等（后续扩展 infer/web）
+├─ src/odplatform/       # Python 代码：common、reset、data、train、model、eval、infer 等（后续扩展 web/braille）
 ├─ tests/                # 自动化测试（与源码对应，不打真实工作区）
 ├─ docs/                 # 需求、设计、阶段进度
 ├─ configs/              # 数据集配置（dsbi.yaml、angelina.yaml，含 split 规则）、训练配置 configs/train/、模型归档配置 models.yaml

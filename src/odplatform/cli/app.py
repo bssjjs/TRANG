@@ -30,6 +30,7 @@ LAZY_COMMANDS: dict[str, str] = {
     "train": "odplatform.cli.train_cmd:train_group",
     "model": "odplatform.cli.model_cmd:model_group",
     "eval": "odplatform.cli.eval_cmd:eval_group",
+    "infer": "odplatform.cli.infer_cmd:infer_group",
 }
 
 

@@ -9,7 +9,7 @@
 | 0 备份、清理、文档骨架、环境基线 | 已完成 | 迁移、备份、新文档、CUDA/依赖、YOLO 权重、Web 构建、基线测试与首提交均已完成 |
 | 1 数据接入、划分与质检 | 已完成 | D2 COCO、DSBI/Angelina 读取与 YOLO 转换、D3 划分、D4 质检均已完成；两份真实数据质检 0 错误 |
 | 2 YOLO 训练与对比 | 已完成 | YOLO11n 640 基线及分辨率/增强/学习率/轮数对照；YOLO26n 与 Angelina 辅助训练对照；MLflow 9 个 run（2.6–2.7）；生产模型 `braille-yolo` 归档与独立测试集评估一次（2.8：验证 mAP50 0.4922、测试 mAP50 0.4682 / mAP50-95 0.3405，阈值 0.15 下 F1 0.6206） |
-| 3 D5–D8 平台链路 | 未开始 | 训练归档、评估阈值、导出、推理 |
+| 3 D5–D8 平台链路 | 进行中 | 已完成第一步最小推理闭环（3.1：`odp infer run`，输出盲符框/类别/置信度/阅读顺序/标注图）；预处理、盲文转写、导出与 Web 应用待后续步骤 |
 | 4 后端/数据库/权限/中文 | 未开始 | FastAPI、SQLite、RBAC、预处理/解码/中文/教材 |
 | 5 响应式 Web 八项功能 | 未开始 | 手机 + 电脑浏览器 |
 | 6 联调、测试与演示 | 未开始 | 端到端演示与回归 |
@@ -345,3 +345,16 @@ uv run odp data split angelina   → runs/angelina/data/20261229-113451-8411/
 - **模型与评估实测**：归档目录 `models/dsbi/braille-yolo/` 的 12 个文件与 `model.json.files` 的 SHA-256/字节数逐一相符；`model.pt` 与来源训练运行 `20261229-171922-5823` 的 `best.pt` SHA-256 相同。生产模型验证集 mAP50 0.4922 / mAP50-95 0.3591、阈值 0.15（验证 F1 0.6301）；唯一一次独立测试评估运行 `20261229-175850-64b5` 为 mAP50 0.4682 / mAP50-95 0.3405、P 0.4743 / R 0.8971 / F1 0.6206（176 图、71,220 GT、134,702 预测），与模型卡、`test_report.json` 一致；`runs/dsbi/eval/` 只有这 1 个运行。训练运行 9 个 = 1 个失败（`20261229-142521-8648`，numpy 布尔判断缺陷）+ 8 个成功；MLflow `braille-detection` 实验同步为 9 个 run（1 FAILED + 8 FINISHED），生产模型来源 MLflow run 为 `0a07c50c5ca242178fa36448745c6da3`。训练配置/日志中未发现使用 test 划分；测试只用于最终评估。
 - **工程状态实测**：审计前工作树干净，HEAD `c37c683`（阶段 2 完成），共 8 个提交；`ruff format --check`、`ruff check`、`uv lock --check` 通过；全量测试 **589 passed、3 skipped**（跳过项为 Windows 创建符号链接权限不足）。`uv run --no-sync odp --version` 为 0.2.0 可正常启动。
 - **已知边界（如实记录，不阻塞阶段 3）**：① 通用划分方法、数据版本目录、检查注册表、推理/导出/Web 等平台能力尚未实现（`architecture.md` 已区分“已有/规划”）；② 当前模型对任意新拍盲文照片的泛化未验证，现有指标只对应 DSBI 独立测试页；③ 盲文转写、批改、教材库、登录权限与 Web 端均属于后续阶段，尚未开始；④ 历史失败训练运行与旧 Angelina 质检报告保留在 `runs/` 作为记录，不计入训练对比或当前质量结论。
+
+### 3.1 阶段 3 第一步：最小推理闭环（2026-12-29）
+
+- **范围**：用户指定先做阶段 3 第一步“最小推理闭环：图片 → YOLO 检测框 → 按阅读顺序排序 → 带标注图的记录”。本轮只做盲符级推理、排序和标注图；不做盲文到汉字转写、图像预处理、批改或 Web 页面。
+- **新增代码**：
+  - `src/odplatform/infer/ordering.py`：`braille_dots` 把 63 类（0–62，对应掩码 1–63）还原为点 1–6 的 0/1 列表；`order_detections` 以框高中位数 × 0.6 为行容差按中心 y 聚行，行按中心 y、行内按中心 x 排序，输出 `order/line/position_in_line/class_id/label/dots/confidence/box`，同中心保持输入顺序；校验类别、坐标、置信度与 63 类类别表。
+  - `src/odplatform/infer/visualize.py`：`read_bgr_image` 用字节流解码支持中文路径；`draw_detections` 在原图副本上画框和类别编号（盲符框密集，只写 `b36` 这类短标签，完整置信度在 JSON/报告），`cv2.imencode` 后经 `atomic_write_bytes` 写入，不改原图。
+  - `src/odplatform/infer/service.py`：`run_inference` 支持单图或文件夹；模型默认别名 `production`，可传模型名或训练 run_id，但未归档的训练 run 会被拒绝并提示先 `odp model build`；读取模型卡类别/输入尺寸/阈值并校验 `model.pt` 与模型卡 SHA-256；调用 `odplatform.eval.predict.predict_images`（NMS IoU 默认 0.7），排序后写 `detections.json`（schema `odp.infer.v1`）、中文 `report.md`、`annotated/`（可用 `--no-save-annotated` 关闭）和 ODP 运行记录 `run.json`/`config.yaml`。阈值默认取模型卡验证集选定值 0.15，`--conf` 可覆盖；该覆盖仅用于推理，不写回模型卡。
+  - `src/odplatform/cli/infer_cmd.py` + `cli/app.py` 登记：新增 `odp infer run`，参数包括 `--config`、`--dataset`、`--model`、`--imgsz`、`--batch`、`--device`、`--max-det`、`--conf`、`--iou`、`--save-annotated/--no-save-annotated`。
+- **真实冒烟**（验证页，不碰测试页）：`uv run odp infer run "data/processed/dsbi/convert/yolo/images/Massage/M+10+recto.jpg" --model production` → 运行 `runs/dsbi/infer/20261229-182310-0042`。图片 1724×2355，阈值 0.15，输出 959 个盲符、26 行，`detections.json`、`report.md`、`annotated/M+10+recto.jpg`、`run.json`、`config.yaml`、`run.log` 均生成并核对；人工查看标注图，框/类别文字可分辨。该页原始标注为 503 个框，模型测试集上预测/标注约为 1.89（2.8 节：134,702 预测 / 71,220 标注、P=0.4743），所以 959 个原始预测与模型当前精度一致，并非推理代码重复计数；转写阶段需要处理误检/重复候选。另保留两次试跑 `20261229-182202-cb29`（旧版长标签标注样式）与 `20261229-182230-03fc`（`--iou 0.3` 且不保存标注图的参数对照），仅作排查记录。
+- **测试与检查**：新增 `tests/infer/` 共 27 条（点位还原、跨行乱序排序、同中心稳定、非法输入；中文路径/坏图/畸形框绘制；用临时归档和假预测验证文件夹/单图、参数覆盖、阈值/权重校验、未归档 run 拒绝、来源错误、坏图失败记录；CLI 输出与注册）；全量 `uv run --no-sync ruff format --check`（156 files）、`ruff check` 通过，`pytest -q` 为 **616 passed、3 skipped**（3 个仍是 Windows 符号链接权限跳过）。
+- **已知限制**：① 推理只输出盲符框、点位、置信度、行/顺序与标注图，**不包含盲文到汉字的转写**；② 行分组是几何启发式（中心 y 容差 0.6×中位框高），倾斜/混排行页需在校对阶段处理；③ 原始预测量偏高（示例页 959 vs 503 标注），没有跨类别去重/置信度再筛选；④ 冒烟只用 1 张 DSBI 验证页，不代表任意拍摄条件泛化；⑤ Web 与导出尚未接入。
+- **下一步**：阶段 3 后续步骤（预处理/转写等）需用户指定；本轮不做 Web、转写或模型再训练。
