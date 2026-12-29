@@ -25,6 +25,7 @@ TOP_KEYS = frozenset(
     {
         "name",
         "dataset",
+        "extra_train",
         "model",
         "imgsz",
         "batch",
@@ -73,6 +74,9 @@ class TrainConfig:
     Attributes:
         name: 配置名，必须与配置文件（不含扩展名）一致，也用于运行产物里的识别。
         dataset: 已划分的数据集名，例如 ``dsbi``。
+        extra_train: 额外参与训练的数据集名列表（只把它们的 train 划分追加到训练集），
+            例如 ``["angelina"]``；验证集与测试集始终只使用主数据集自己的划分。
+            每个额外数据集必须与主数据集使用完全相同的类别表。
         model: 初始权重路径；相对路径按工作区根目录解析，例如
             ``data/raw/pretrained/yolo11n.pt``。
         imgsz: 输入图像边长（正方形），必须是 32 的倍数；640 是常用基线，960/1024
@@ -113,11 +117,14 @@ class TrainConfig:
     lr0: float | None = None
     verbose: bool = False
     mlflow: bool = True
+    extra_train: tuple[str, ...] = ()
     augment: dict[str, Any] = field(default_factory=dict)
 
     def as_dict(self) -> dict[str, Any]:
         """转成可写入 YAML/JSON 的普通字典。"""
-        return asdict(self)
+        data = asdict(self)
+        data["extra_train"] = list(self.extra_train)
+        return data
 
 
 def load_train_config(name: str) -> TrainConfig:
@@ -184,6 +191,7 @@ def parse_train_config(data: Any, *, name: str, where: str) -> TrainConfig:
     if not isinstance(dataset, str) or not dataset.strip():
         _fail(where, "dataset", "必须是非空字符串", "填写数据集名，例如 dsbi")
     dataset = check_name(dataset.strip(), "数据集名")
+    extra_train = _extra_train(data, where, dataset)
 
     model = data["model"]
     if not isinstance(model, str) or not model.strip():
@@ -216,6 +224,7 @@ def parse_train_config(data: Any, *, name: str, where: str) -> TrainConfig:
     return TrainConfig(
         name=config_name,
         dataset=dataset,
+        extra_train=extra_train,
         model=model,
         imgsz=imgsz,
         batch=batch,
@@ -238,6 +247,46 @@ def parse_train_config(data: Any, *, name: str, where: str) -> TrainConfig:
 def _fail(where: str, key: str, problem: str, fix: str) -> None:
     """抛出带位置、问题与修复提示的配置错误。"""
     raise ConfigError(f"{where} 的 {key} {problem}", hint=fix)
+
+
+def _extra_train(data: dict[str, Any], where: str, dataset: str) -> tuple[str, ...]:
+    """解析额外参与训练的数据集名（只取它们的 train 划分）。"""
+    if "extra_train" not in data or data["extra_train"] is None:
+        return ()
+    raw = data["extra_train"]
+    if not isinstance(raw, list):
+        _fail(
+            where,
+            "extra_train",
+            f"必须是数据集名列表，现在是 {raw!r}",
+            '例如填写 extra_train: ["angelina"]；不启用时写 [] 或省略',
+        )
+    names: list[str] = []
+    for index, item in enumerate(raw):
+        if not isinstance(item, str) or not item.strip():
+            _fail(
+                where,
+                f"extra_train[{index}]",
+                f"必须是非空字符串，现在是 {item!r}",
+                "填写已划分的数据集名，例如 angelina",
+            )
+        name = check_name(item.strip(), "数据集名")
+        if name == dataset:
+            _fail(
+                where,
+                "extra_train",
+                f"不能包含主数据集“{dataset}”",
+                "extra_train 只写额外追加的数据集；主数据集已经自动参与训练",
+            )
+        if name in names:
+            _fail(
+                where,
+                "extra_train",
+                f"里的数据集“{name}”重复出现",
+                "每个额外数据集只写一次",
+            )
+        names.append(name)
+    return tuple(names)
 
 
 def _check_keys(data: dict[str, Any], allowed: frozenset[str], where: str, what: str) -> None:

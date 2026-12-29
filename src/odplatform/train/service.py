@@ -18,7 +18,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from odplatform.common.fileio import read_csv, write_json
+from odplatform.common.fileio import read_csv, read_yaml, write_json, write_yaml
 from odplatform.common.paths import get_workspace, processed_dir
 from odplatform.common.run import Run, start_run
 from odplatform.data.core.config import load_dataset_config
@@ -81,11 +81,15 @@ def run_training(cfg: TrainConfig) -> TrainResult:
         )
 
     model_path = _resolve_model_path(cfg.model)
+    extra_datasets = _load_extra_datasets(cfg, base / "yolo" / "data.yaml")
     effective = cfg.as_dict()
     effective["model"] = model_path.as_posix()
 
     with start_run("train", dataset=cfg.dataset, config=effective) as run:
         run.add_input("dataset", f"{cfg.dataset}@{_sha256(split_json)[:12]}")
+        for extra_name, _extra_yaml in extra_datasets:
+            extra_split = processed_dir(extra_name) / "split.json"
+            run.add_input(f"extra_train.{extra_name}", f"{extra_name}@{_sha256(extra_split)[:12]}")
         run.add_input("model", f"{model_path.name}@{_sha256(model_path)[:12]}")
         logger.info(
             "开始训练 %s：模型 %s，imgsz=%s，batch=%s，epochs=%s，max_det=%s，device=%s",
@@ -109,7 +113,12 @@ def run_training(cfg: TrainConfig) -> TrainResult:
             )
         try:
             summary = _train_and_validate(
-                cfg, run=run, model_path=model_path, data_yaml=data_yaml, tracker=tracker
+                cfg,
+                run=run,
+                model_path=model_path,
+                data_yaml=data_yaml,
+                extra_datasets=extra_datasets,
+                tracker=tracker,
             )
         except BaseException as exc:
             run.summary["mlflow"] = tracker.fail(exc)
@@ -143,12 +152,158 @@ def _sha256(path: Path) -> str:
     return hashlib.sha256(path.read_bytes()).hexdigest()
 
 
+def _class_names(names: Any, *, dataset: str, where: str) -> tuple[str, ...]:
+    """读取 data.yaml 的 names，统一成按类别编号排序的元组。"""
+    if isinstance(names, dict):
+        try:
+            ordered = [str(names[key]) for key in sorted(names, key=int)]
+        except (TypeError, ValueError) as exc:
+            raise TrainError(
+                f"数据集 {dataset} 的 {where} 中 names 的键不是整数类别编号",
+                hint="请检查 data.yaml 的 names 映射，例如 {0: b01, 1: b02, ...}",
+            ) from exc
+        return tuple(ordered)
+    if isinstance(names, (list, tuple)):
+        return tuple(str(item) for item in names)
+    raise TrainError(
+        f"数据集 {dataset} 的 {where} 缺少可解析的 names 类别表",
+        hint="请先执行 odp data split 重新生成 YOLO 的 data.yaml",
+    )
+
+
+def _load_extra_datasets(cfg: TrainConfig, primary_yaml: Path) -> list[tuple[str, Path]]:
+    """检查额外训练数据集并返回 ``(名称, yolo/data.yaml)`` 列表。
+
+    额外数据集只贡献 train 划分；它们的类别表必须与主数据集完全一致，
+    否则同一个类别编号在不同数据里含义不同，训练结果没有意义。
+    """
+    if not cfg.extra_train:
+        return []
+    primary = read_yaml(primary_yaml)
+    if not isinstance(primary, dict):
+        raise TrainError(
+            f"主数据集 {cfg.dataset} 的 YOLO 配置不是键值对：{primary_yaml}",
+            hint="请重新执行 odp data split " + cfg.dataset,
+        )
+    primary_names = _class_names(primary.get("names"), dataset=cfg.dataset, where="yolo/data.yaml")
+    extras: list[tuple[str, Path]] = []
+    for extra_name in cfg.extra_train:
+        extra_cfg = load_dataset_config(extra_name)
+        if extra_cfg.task != "detect":
+            raise TrainError(
+                f"额外训练数据集 {extra_name} 的任务是 {extra_cfg.task}，本训练只支持检测（detect）",
+                hint="请从 extra_train 中移除该数据集，或为它提供 detect 的 YOLO 导出",
+            )
+        extra_base = processed_dir(extra_name)
+        extra_yaml = extra_base / "yolo" / "data.yaml"
+        extra_split = extra_base / "split.json"
+        if not extra_yaml.is_file() or not extra_split.is_file():
+            raise TrainError(
+                f"额外训练数据集 {extra_name} 还没有划分好的 YOLO 数据",
+                hint=f"请先执行 odp data split {extra_name}，再运行本次训练",
+            )
+        if not (extra_base / "yolo" / "images" / "train").is_dir():
+            raise TrainError(
+                f"额外训练数据集 {extra_name} 的 YOLO 训练图片目录不存在："
+                f"{extra_base / 'yolo' / 'images' / 'train'}",
+                hint=f"请重新执行 odp data split {extra_name} 生成划分后的数据",
+            )
+        extra_data = read_yaml(extra_yaml)
+        extra_names = _class_names(
+            extra_data.get("names") if isinstance(extra_data, dict) else None,
+            dataset=extra_name,
+            where="yolo/data.yaml",
+        )
+        if extra_names != primary_names:
+            raise TrainError(
+                f"额外训练数据集 {extra_name} 的类别表与主数据集 {cfg.dataset} 不一致",
+                hint=(
+                    f"两个数据集的 YOLO 数据必须使用完全相同的 {len(primary_names)} 个类别名与顺序；"
+                    "请检查各自 configs/datasets/*.yaml 后重新执行 odp data convert 与 split"
+                ),
+            )
+        extras.append((extra_name, extra_yaml))
+    return extras
+
+
+def _train_entries(data: dict[str, Any], *, dataset: str, base: Path) -> list[str]:
+    """解析某个数据集 data.yaml 的 train 项为绝对路径列表。"""
+    train = data.get("train")
+    if isinstance(train, str):
+        raw = [train]
+    elif isinstance(train, list):
+        raw = [str(item) for item in train]
+    else:
+        raise TrainError(
+            f"数据集 {dataset} 的 yolo/data.yaml 缺少 train 数据路径",
+            hint="请先执行 odp data split 重新生成 YOLO 的 data.yaml",
+        )
+    entries: list[str] = []
+    for item in raw:
+        path = Path(item)
+        if not path.is_absolute():
+            path = base / path
+        path = path.resolve()
+        if not path.exists():
+            raise TrainError(
+                f"数据集 {dataset} 的训练数据不存在：{path}",
+                hint=f"请检查 data.yaml 的 train 路径，或重新执行 odp data split {dataset}",
+            )
+        entries.append(path.as_posix())
+    return entries
+
+
+def _combined_data_yaml(
+    cfg: TrainConfig,
+    *,
+    run: Run,
+    primary_yaml: Path,
+    extra_datasets: list[tuple[str, Path]],
+) -> Path:
+    """生成把额外数据集 train 划分追加进来的派生 data.yaml（验证/测试保持主数据集）。"""
+    primary = read_yaml(primary_yaml)
+    if not isinstance(primary, dict):
+        raise TrainError(
+            f"主数据集 {cfg.dataset} 的 YOLO 配置不是键值对：{primary_yaml}",
+            hint="请重新执行 odp data split " + cfg.dataset,
+        )
+    raw_base = primary.get("path") or primary_yaml.parent
+    base = Path(str(raw_base))
+    if not base.is_absolute():
+        base = get_workspace() / base
+    base = base.resolve()
+    entries = _train_entries(primary, dataset=cfg.dataset, base=base)
+    for extra_name, extra_yaml in extra_datasets:
+        extra = read_yaml(extra_yaml)
+        if not isinstance(extra, dict):
+            raise TrainError(
+                f"额外训练数据集 {extra_name} 的 YOLO 配置不是键值对：{extra_yaml}",
+                hint="请重新执行 odp data split " + extra_name,
+            )
+        extra_raw_base = extra.get("path") or extra_yaml.parent
+        extra_base = Path(str(extra_raw_base))
+        if not extra_base.is_absolute():
+            extra_base = get_workspace() / extra_base
+        entries.extend(_train_entries(extra, dataset=extra_name, base=extra_base.resolve()))
+    combined = dict(primary)
+    combined["path"] = base.as_posix()
+    combined["train"] = entries
+    target = run.path("data.yaml")
+    write_yaml(
+        target,
+        combined,
+        header="本次训练实际使用的数据配置（由程序生成：主数据集 train + 额外数据集 train）",
+    )
+    return target
+
+
 def _train_and_validate(
     cfg: TrainConfig,
     *,
     run: Run,
     model_path: Path,
     data_yaml: Path,
+    extra_datasets: list[tuple[str, Path]],
     tracker: TrackingSession,
 ) -> dict[str, Any]:
     """训练、读取 results.csv、用 best.pt 在验证集复验，写 metrics.json 并返回摘要。"""
@@ -160,6 +315,12 @@ def _train_and_validate(
     device_name = torch.cuda.get_device_name(0) if cuda else "cpu"
     if cuda:
         torch.cuda.reset_peak_memory_stats()
+
+    if extra_datasets:
+        data_yaml = _combined_data_yaml(
+            cfg, run=run, primary_yaml=data_yaml, extra_datasets=extra_datasets
+        )
+        logger.info("额外训练数据集：%s；派生数据配置：%s", ", ".join(cfg.extra_train), data_yaml)
 
     train_args: dict[str, Any] = {
         "data": str(data_yaml),
@@ -288,6 +449,7 @@ def _train_and_validate(
     metrics: dict[str, Any] = {
         "name": cfg.name,
         "dataset": cfg.dataset,
+        "extra_train": list(cfg.extra_train),
         "config": cfg.as_dict(),
         "train": {
             "epochs_requested": cfg.epochs,
@@ -316,6 +478,7 @@ def _train_and_validate(
     return {
         "config_name": cfg.name,
         "dataset": cfg.dataset,
+        "extra_train": list(cfg.extra_train),
         "model": model_path.name,
         "imgsz": cfg.imgsz,
         "batch": cfg.batch,

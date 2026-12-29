@@ -251,6 +251,7 @@ def open_tracking(
                 "odp.stage": "train",
                 "odp.config_name": cfg.name,
                 "odp.dataset": cfg.dataset,
+                "odp.extra_train": ",".join(cfg.extra_train) if cfg.extra_train else "none",
                 "odp.model": model_path.name,
                 "odp.model_path": model_path.as_posix(),
                 "odp.test_split_used": "false",
@@ -280,6 +281,9 @@ def _params(cfg: TrainConfig, model_path: Path) -> dict[str, str]:
     values: dict[str, Any] = {}
     for key, value in cfg.as_dict().items():
         if key == "mlflow":
+            continue
+        if key == "extra_train":
+            values[key] = ",".join(value) if value else "none"
             continue
         if key == "augment":
             for aug_key, aug_value in (value or {}).items():

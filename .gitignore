@@ -31,6 +31,7 @@ Thumbs.db
 # 原始数据与处理结果。必须以 / 开头：写成 data/ 会连源码里的 src/odplatform/data/ 一起忽略。
 /data/raw/
 /data/processed/
+/models/
 
 # MLflow 本地实验追踪（mlflow.db 为 SQLite 后端库，mlruns/mlartifacts 为产物目录）
 /mlflow.db

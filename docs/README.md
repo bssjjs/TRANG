@@ -7,6 +7,7 @@
 | [requirements/product.md](requirements/product.md) | 已确认的产品需求、八项功能、边界与验收口径 |
 | [design/architecture.md](design/architecture.md) | 系统架构、模块划分、端到端流程与实施阶段 |
 | [design/data.md](design/data.md) | DSBI、Angelina 数据事实与 YOLO 数据接入方案 |
+| [design/model-and-eval.md](design/model-and-eval.md) | 模型选优、归档/阈值/ONNX 与测试集只评估一次的设计口径 |
 | [progress.md](progress.md) | 阶段 0–7 的进度、验证记录与待办 |
 
 ## 阅读顺序

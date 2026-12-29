@@ -8,7 +8,7 @@
 | --- | --- | --- |
 | 0 备份、清理、文档骨架、环境基线 | 已完成 | 迁移、备份、新文档、CUDA/依赖、YOLO 权重、Web 构建、基线测试与首提交均已完成 |
 | 1 数据接入、划分与质检 | 已完成 | D2 COCO、DSBI/Angelina 读取与 YOLO 转换、D3 划分、D4 质检均已完成；两份真实数据质检 0 错误 |
-| 2 YOLO 训练与对比 | 进行中（第 1–2 步已完成） | YOLO11n 在 DSBI 上完成 640 基线与分辨率/增强/学习率/轮数对照，当前选定 1024、关闭马赛克、AdamW lr0=1e-3、300 轮的方案（验证集 mAP50 0.455）；MLflow 实验追踪已接入并回填 7 次训练（2.6）；YOLO26n 对比、测试集评估、模型归档/导出待后续步骤 |
+| 2 YOLO 训练与对比 | 已完成 | YOLO11n 640 基线及分辨率/增强/学习率/轮数对照；YOLO26n 与 Angelina 辅助训练对照；MLflow 9 个 run（2.6–2.7）；生产模型 `braille-yolo` 归档与独立测试集评估一次（2.8：验证 mAP50 0.4922、测试 mAP50 0.4682 / mAP50-95 0.3405，阈值 0.15 下 F1 0.6206） |
 | 3 D5–D8 平台链路 | 未开始 | 训练归档、评估阈值、导出、推理 |
 | 4 后端/数据库/权限/中文 | 未开始 | FastAPI、SQLite、RBAC、预处理/解码/中文/教材 |
 | 5 响应式 Web 八项功能 | 未开始 | 手机 + 电脑浏览器 |
@@ -265,9 +265,9 @@ uv run odp data split angelina   → runs/angelina/data/20261229-113451-8411/
   - **1024 vs 960（同为 150 轮、lr0=1e-3）**：mAP50 0.3866 vs 0.3881（略低约 0.0015），mAP50-95 0.2737 vs 0.2693（略高约 0.0044），显存 4295.7 vs 3791.7 MB，耗时 373.2 vs 347.9 s。在 12 张验证图规模下差异不大；1024 对定位精度略好，960 更省资源。本轮后续选 1024 侧重 mAP50-95/fitness，同时如实记录 960 的 mAP50 略高。
   - **训练轮数/早停**：960-lr001 在 150 轮 best=144，1024-lr001 在 150 轮 best=149，末轮均在改善；将 1024 方案延长到 300 轮、patience=60 后 best=294，mAP50 从 0.3866 升到 0.4553、mAP50-95 从 0.2737 升到 0.3357、召回从 0.689 升到 0.831，验证继续训练仍有收益。
 
-### 2.4 当前选定方案与逐类结果
+### 2.4 阶段内选定方案与逐类结果（后被 2.7 的辅助训练方案超过）
 
-- 选定方案：`stage2-yolo11n-1024-b8-nomosaic-lr001-e300`，运行 `runs/dsbi/train/20261229-145440-8bca`；最佳权重 `runs/dsbi/train/20261229-145440-8bca/yolo/weights/best.pt`。
+- 阶段内选定方案：`stage2-yolo11n-1024-b8-nomosaic-lr001-e300`，运行 `runs/dsbi/train/20261229-145440-8bca`；最佳权重 `runs/dsbi/train/20261229-145440-8bca/yolo/weights/best.pt`。该方案后来被 2.7 的 Angelina 辅助训练方案超过，最终生产模型为 `braille-yolo`（见 2.8）。
 - 最终复验（`metrics.json` 的 `val` 段，使用 `best.pt`）：P=0.4631、R=0.8276、mAP50=0.4547、mAP50-95=0.3346；与训练日志最佳轮记录（0.4624/0.8306/0.4553/0.3357）一致，差异来自验证实现/浮点舍入。
 - 63 类逐类指标全部非零：AP50 最低 b32=0.333、最高 b55=0.519；AP50-95 最低 b01=0.231、最高 b51=0.399；没有 AP50<0.1 的类（完整逐类表见 `metrics.json` 的 `per_class`，另有 `val/` 输出与混淆矩阵、PR 曲线可复核）。
 - 300 轮方案 best=294，说明验证指标仍缓慢上升、尚未完全收敛；这是当前阶段选型，不是最终上限。12 张验证图/5,783 个框且部分书与训练同书不同页（`split.book_overlap` 警告），因此只能用于阶段 2 内选型，**不能当作独立泛化指标**；独立测试评估留待后续步骤。
@@ -277,7 +277,7 @@ uv run odp data split angelina   → runs/angelina/data/20261229-113451-8411/
 
 - 本轮检查：`uv run --no-sync ruff format`、`uv run --no-sync ruff check` 通过；`tests/train` 44 passed；全量 `uv run --no-sync pytest -q` 为 **524 passed、3 skipped**（3 个为 Windows 符号链接权限跳过）；全量测试不占 GPU、不碰真实工作区。
 - 已知限制：仅 12 张验证图，指标有采样波动；300 轮 best=294，继续训练仍有小幅提升空间；640 首次运行失败记录 `20261229-142521-8648` 保留在 `runs/`（只作失败排查，不计入对比）；测试集未动。
-- 下一步（阶段 2 后续，待用户指定）：YOLO26n 与当前方案按相同验证口径对比；Angelina 辅助数据对照；选优后只在独立测试集评估一次；模型归档/别名、置信度阈值选择、ONNX 导出与模型信息页数据。
+- 后续步骤（已在 2.7–2.8 完成）：YOLO26n 与当前方案按相同验证口径对比；Angelina 辅助数据对照；选优后只在独立测试集评估一次；模型归档/别名、置信度阈值选择、ONNX 导出与模型信息页数据。
 - **用户要求（2026-12-29）：后续实验追踪使用 MLflow，不能忘记。** 接入时要求：每次训练/对比实验记录参数（配置快照或关键超参）、逐轮与最终指标/曲线、产物/模型路径或 artifact，并与本项目 `runs/<数据集>/train/<运行编号>/` 的记录互相引用；保留当前 `metrics.json`/`run.json` 可复现口径，模型卡与实验对比表引用对应 MLflow run。**该接入已在 2.6 完成并回填历史运行。**
 
 ### 2.6 MLflow 实验追踪接入与历史回填（2026-12-29）
@@ -309,3 +309,26 @@ uv run odp data split angelina   → runs/angelina/data/20261229-113451-8411/
 - 回填验证（通过 `MlflowClient("http://127.0.0.1:5000")` 走 HTTP 服务核对，而非只查本地 SQLite）：实验 `braille-detection` 共 7 个 run（6 FINISHED + 1 FAILED）；最佳 run 标签/参数齐全（`odp.backfilled=true`、`odp.test_split_used=false`、`augment.mosaic=0.0`、`lr0=0.001` 等），最终指标 344 个（含 `best/mAP50=0.45533`、`val/mAP50=0.45467`、`class/b01/ap50=0.33556`、`summary/epochs_completed=300`），`metrics/mAP50` 历史 300 个点；通过服务下载 `metrics.json`、`run.json`、`yolo/results.csv`、`yolo/weights/best.pt` 成功，`best.pt` 5,620,058 字节，且 `metrics.json`/`run.json` 中的 `run_id` 与 MLflow run 一致。失败 run 的 `odp.error` 标签为 `训练失败：ValueError: The truth value of an array with more than one element is ambiguous. Use a.any() or a.all()`。
 - 测试与检查：`tests/train` 51 passed；全量 `uv run --no-sync ruff format --check`（123 files already formatted）、`uv run --no-sync ruff check` 通过；`uv run --no-sync pytest -q` → **531 passed、3 skipped**（跳过的 3 个为 Windows 创建符号链接权限不足，与本次无关）。新增测试覆盖：`mlflow` 默认开启/显式关闭/非法值、关闭时不生成本地追踪文件、使用真实临时 SQLite MLflow 写入实验/run/tags/params/最佳与逐类指标/artifacts 且 `metrics.json`/`run.json` 互引、初始化失败时训练仍成功并记录 failed。
 - 已知限制：本地 `mlflow.db` 与 `mlruns/` 是运行数据、不入库；MLflow 服务由后台进程提供，不是 ODP 托管，重启电脑后需手动按上面的命令启动；当前 MLflow 版本 3.19.0，若后续用 `uv add` 更换追踪依赖需保持 `uv.lock` 同步。
+
+### 2.7 补充对照：YOLO26n 与 Angelina 辅助训练（2026-12-29）
+
+- 配置与命令：
+  - YOLO26n：`configs/train/stage2-yolo26n-1024-b8-nomosaic-lr001-e300.yaml`，`uv run odp train run stage2-yolo26n-1024-b8-nomosaic-lr001-e300`。
+  - 辅助训练：`configs/train/stage2-yolo11n-1024-b8-nomosaic-lr001-e300-aux-angelina.yaml`，在 YOLO11n 1024 选定方案上增加 `extra_train: ["angelina"]`；只把 Angelina 的 train 划分（235 张图像）追加到训练列表，DSBI 验证/测试划分不变；训练配置中的 `data.yaml` 派生文件记录合并后的 train 图像清单，验证/测试仍指向 DSBI。
+- 架构对照：YOLO26n 完整 300 轮、best epoch 251、未早停，耗时 2334.08 s（约 38.9 分钟），VRAM 峰值 4808.6 MB；val P=0.4562、R=0.7258、mAP50=0.4216、mAP50-95=0.3063；MLflow run_id `38472cd9c6814f8bb3156da06627a25c`。同口径下低于 YOLO11n 8bca（mAP50 0.4547、mAP50-95 0.3346、R 0.8276），因此保留 YOLO11n 作为生产架构；YOLO26n 未做额外调参，结果如实记录为“本数据集同配置对照下不如 YOLO11n”。
+- 辅助训练：YOLO11n + Angelina train，完整 300 轮、best epoch 278、未早停，耗时 2274.57 s（约 37.9 分钟），VRAM 峰值 4470.4 MB；val P=0.4798、R=0.9109、mAP50=0.4922、mAP50-95=0.3591；MLflow run_id `0a07c50c5ca242178fa36448745c6da3`。相对 YOLO11n 8bca：mAP50 +0.0375、mAP50-95 +0.0245、R +0.0856、P +0.0167，是 8 次成功训练中验证集最优。
+- 说明：Angelina 为俄文盲文（印刷/手写/非盲文负样本），与 DSBI 中文教材扫描页域不同，但共享 63 类六点位模式；辅助训练只作为通用凸点模式的正则/扩充，不改变验证/测试集，也不作为跨语言能力声明。验证集仅 12 页（5,783 框）且有 `split.book_overlap` 警告，领先幅度应结合这一采样限制解读；最终泛化结论以 2.8 的独立测试集为准。
+
+### 2.8 选优归档、阈值与独立测试集评估（2026-12-29）
+
+- 训练对比（`uv run odp model compare`）：成功运行 8 次（失败的 640 基线 `20261229-142521-8648` 不计入），排名规则 mAP50-95 → mAP50 → recall → precision，只用验证集；报告见 `models/dsbi/comparison.md`、`comparison.json`。前 5 名：aux 辅助训练（0.4922 / 0.3591 / R 0.9109）、8bca（0.4547 / 0.3346 / 0.8276）、YOLO26n 7de7（0.4216 / 0.3063 / 0.7258）、cee4（0.3864 / 0.2738 / 0.6833）、2f3a（0.3880 / 0.2693 / 0.6818）；每行带训练运行编号与 MLflow run_id。
+- 选优与归档（`uv run odp model build --config configs/models.yaml`）：门槛 `min_map50=0.45`、`min_map50_95=0.30`、`min_recall=0.70`；冠军 aux 通过。生产模型名 `braille-yolo`（别名 `production`、`latest`），归档目录 `models/dsbi/braille-yolo/`，来源训练运行 `20261229-171922-5823`，来源配置 `stage2-yolo11n-1024-b8-nomosaic-lr001-e300-aux-angelina`，模型卡记录来源 MLflow run `0a07c50c5ca242178fa36448745c6da3`。归档含 `model.pt`（5,620,122 字节）、`model.onnx`（10,947,059 字节，opset 17，静态输入 1×3×1024×1024，输出 1×67×21504）、`threshold.json`、`results.csv/png`、PR/F1 曲线、混淆矩阵、`model.json`、`README.md`；文件 SHA-256 记录在 `model.json` 与 README 校验表。
+- 阈值选择：在验证集按 F1（micro，类别感知匹配，IoU=0.5）扫描 0.01–0.90，选定 **0.15**（P=0.4787、R=0.9213、F1=0.6301、定位召回=0.9384）；0.2 的 F1=0.6285，0.25 的 F1=0.6230，因此取召回更高的 0.15。阈值只由验证集选择，不读测试集。
+- 独立测试集（只评估一次，`uv run odp eval run --part test --model production --config configs/models.yaml`）：运行 `runs/dsbi/eval/20261229-175850-64b5`，176 张图、71,220 个标注框、阈值 0.15 下 134,702 个预测；**mAP50=0.4682、mAP50-95=0.3405**；阈值化类别感知匹配 TP=63,893、FP=70,809、FN=7,327，**P=0.4743、R=0.8971、F1=0.6206、定位召回=0.9139**；评估耗时 89.65 s。结果已写回模型卡第 4 节、`model.json.test` 与 `models/dsbi/braille-yolo/test_report.{md,json}`；`runs/.../report.md` 另有逐类、分书、分域、点位、混淆矩阵与错误样例。
+- 测试集按域：与训练同书不同页的 76 张（seen）P=0.4685、R=0.8803、F1=0.6116；训练未见的 3 本书 100 张（unseen）P=0.4795、R=0.9123、F1=0.6286；未见书未出现明显退化，但因书种/页面构成不同，不能据此宣称任意新照片泛化。63 类 AP50 全部大于 0.34：最高 b05=0.504、b49=0.501，最低 b18=0.347、b54=0.398、b02=0.413；逐点位存在召回最低是点 2（0.8953），最高是点 1（0.9475）；缺失点的误加率 0.26%–0.86%。整体 FP 70,809 远多于 FN 7,327，说明主要瓶颈是框/位置的重复或误检和少数类，而不是完全漏掉凸点。
+- 错误样例：报告中列出 15 个误识样例、15 个误检样例与 10 张最差图片（如 `Fundamentals of Massage/FM+17+verso.jpg`：605 GT / 1000 预测，定位召回 0.6264）；完整统计以 `report.json` 的 `confusion`、`errors` 与逐类表为准。
+- 单次评估保护：再次执行 `odp eval run --part test --model production` 被明确拒绝（提示模型已完成评估，测试集只评估一次），`runs/dsbi/eval/` 仍只有 1 个运行；模型、阈值与选型均未使用测试集。
+- 测试集评估属于独立评估，不是训练/对比实验，因此未另建 MLflow run；其运行记录、模型卡与来源训练 MLflow run 通过 `source_mlflow.run_id` 关联。MLflow 实验当前共 9 个 run（2.6 的 7 个历史回填 + YOLO26n + 辅助训练）。
+- 本轮修正：`odp eval run` 成功写入报告后，摘要打印误取结果字典顶层 `threshold` 导致 `KeyError`，已改为取 `report["threshold"]` 并加 CLI 回归测试；模型卡回写测试报告时，README 文件校验表原先漏掉 `test_report.*` 且 README 摘要未更新，已改为先重算文件清单（排除 README/model.json）再渲染 README、最后重算含 README 的完整校验写 `model.json`，并加测试断言；真实模型卡用同一逻辑修复，未重新评估测试集。
+- 本轮检查：`uv run --no-sync ruff format --check`（146 files）、`ruff check`、`uv lock --check` 通过；全量 `uv run --no-sync pytest -q` 为 **589 passed、3 skipped**（3 个为 Windows 符号链接权限跳过，与功能无关）。新增 `tests/model/`、`tests/eval/`、`tests/train/` 等覆盖训练配置、MLflow、对比、门槛、阈值、归档/别名、ONNX 导出（假模型）、测试集一次评估与拒绝重复、CLI 输出、模型卡校验等。
+- 阶段 2 结论：第 1–5 步完成；生产模型 `braille-yolo` 为 YOLO11n + Angelina train 辅助训练，验证集 mAP50 0.4922 / mAP50-95 0.3591，独立测试集 mAP50 0.4682 / mAP50-95 0.3405，阈值 0.15 下 P=0.4743 / R=0.8971 / F1=0.6206；局限见模型卡第 6 节。下一步为阶段 3（平台评估/推理/Web 等，待用户指定）。

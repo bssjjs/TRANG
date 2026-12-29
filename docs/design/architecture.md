@@ -50,11 +50,13 @@
 | `odplatform.reset` | 已有 | 清理计划、回收区、恢复、历史；保护原始数据与配置 |
 | `odplatform.data.convert` | 已有（D2 已收口） | LabelMe/VOC/YOLO/COCO 读取器与 YOLO/COCO/VOC 写出器 |
 | `odplatform.data.split` / `odplatform.data.validate` | 已有（阶段 1 完成） | DSBI/Angelina 划分（preset/hash/random/stratified/group）与只读质检（图像、标签、类别、泄漏、YOLO 目录） |
-| `odplatform.train` | 已有（阶段 2 第 1–2 步） | 训练配置校验、YOLO 训练与验证集复验、`metrics.json` 与逐类指标、显存/耗时记录；测试集不参与训练与选型 |
+| `odplatform.train` | 已有（阶段 2） | 训练配置校验（含 `extra_train` 辅助训练数据）、YOLO 训练与验证集复验、`metrics.json` 与逐类指标、显存/耗时记录、MLflow 追踪；测试集不参与训练与选型 |
+| `odplatform.model` | 已有（阶段 2 第 3–5 步） | 按验证集对比训练运行、门槛校验、F1 阈值选择、ONNX 导出与模型卡/别名归档；不读取测试集 |
+| `odplatform.eval` | 已有（阶段 2 第 4 步） | 对已归档模型做一次独立测试集评估，输出 mAP、阈值化 P/R/F1、逐类/分书/点位分析与混淆矩阵 |
 | `odplatform.cli` | 已有 | `odp` 单一命令入口；后续加 data/train/eval/infer/web 等子命令 |
 | `src/odplatform/data/core` | 已有 | Sample/Box/Obj 统一表示、配置、图像/任务工具 |
 
-> D2 的 COCO 读写已于 2026-12-28 补齐；DSBI/Angelina 读取、划分与质检已于 2026-12-29 完成，阶段 2 的 YOLO11n 第 1–2 步（640 基线与调参选型）也已完成；当前选定方案与实验记录见 [progress.md](../progress.md) 阶段 2。
+> D2 的 COCO 读写已于 2026-12-28 补齐；DSBI/Angelina 读取、划分与质检已于 2026-12-29 完成；阶段 2 已于 2026-12-29 完成：YOLO11n 对照、YOLO26n 对照、Angelina 辅助训练、生产模型 `braille-yolo` 归档与独立测试集评估一次。当前生产模型为 YOLO11n + Angelina train 辅助训练，验证集 mAP50 0.4922、测试集 mAP50 0.4682 / mAP50-95 0.3405；实验记录与限制见 [progress.md](../progress.md) 阶段 2。
 
 ### 3.2 盲文领域模块（新增，规划）
 
@@ -82,7 +84,7 @@
 - **存储**：默认写工作区 `mlflow.db`（SQLite）与 `mlruns/`；实验 artifact location 显式设为 `mlruns/` 的 `file://` URI，避免落到默认 `mlflow-artifacts:/` 导致本地不可见。若设置 `MLFLOW_TRACKING_URI`，优先写入该服务（如 `http://127.0.0.1:5000`）。
 - **与 `runs/` 的关系**：`runs/<数据集>/train/<运行编号>/` 仍是可复现的主记录；MLflow run 用 tags `odp.run_ref`、`odp.run_dir` 指回运行目录，`metrics.json.mlflow` 与 `run.json.summary.mlflow` 回写 `run_id`、实验名、tracking URI 等，形成双向引用。
 - **失败策略**：MLflow 初始化、逐轮/最终指标或 artifact 写入异常只写 warning，并在 `mlflow` 摘要中记 `status=failed` + 错误；训练结果与退出状态不受影响。关闭追踪时摘要为 `{"status": "disabled"}`。训练本身失败时，已创建的 MLflow run 标为 `FAILED`、打 `odp.error` 标签并保留已记录的逐轮指标。
-- **历史数据**：阶段 2 此前的 7 次训练已回填到 MLflow，失败 run 也保留为 `FAILED`；对照表与验证见 [progress.md](../progress.md) 2.6 节。
+- **历史数据**：阶段 2 此前的 7 次训练已回填到 MLflow，失败 run 也保留为 `FAILED`；后续新增的 YOLO26n 与辅助训练 2 次运行也正常写入，实验当前共 9 个 run；对照表与验证见 [progress.md](../progress.md) 2.6–2.7 节。生产模型卡记录来源 MLflow run（`0a07c50c5ca242178fa36448745c6da3`）；独立测试集评估记录在 ODP `eval` 运行与模型卡，不另建训练/对比 run。
 
 ## 4. 阶段安排
 

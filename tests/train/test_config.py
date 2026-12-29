@@ -178,3 +178,31 @@ def test_load_missing_config_lists_available(workspace):
 def test_load_rejects_bad_name():
     with pytest.raises(Exception, match="训练配置名"):
         load_train_config("Bad Name")
+
+
+def test_extra_train_defaults_to_empty():
+    cfg = _parse()
+    assert cfg.extra_train == ()
+    assert cfg.as_dict()["extra_train"] == []
+
+
+def test_extra_train_list_is_parsed_and_kept_as_tuple():
+    cfg = _parse(extra_train=["angelina"])
+    assert cfg.extra_train == ("angelina",)
+    assert cfg.as_dict()["extra_train"] == ["angelina"]
+
+
+@pytest.mark.parametrize(
+    ("value", "message"),
+    [
+        ("angelina", "必须是数据集名列表"),
+        (1, "必须是数据集名列表"),
+        (["angelina", "angelina"], "重复出现"),
+        (["dsbi"], "不能包含主数据集"),
+        ([""], "必须是非空字符串"),
+        ([1], "必须是非空字符串"),
+    ],
+)
+def test_invalid_extra_train_is_rejected(value, message):
+    with pytest.raises(ConfigError, match=message):
+        _parse(extra_train=value)

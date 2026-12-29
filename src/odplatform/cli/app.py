@@ -28,6 +28,8 @@ LAZY_COMMANDS: dict[str, str] = {
     "trash": "odplatform.cli.trash_cmd:trash_group",
     "data": "odplatform.cli.data_cmd:data_group",
     "train": "odplatform.cli.train_cmd:train_group",
+    "model": "odplatform.cli.model_cmd:model_group",
+    "eval": "odplatform.cli.eval_cmd:eval_group",
 }
 
 

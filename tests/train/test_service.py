@@ -10,7 +10,7 @@ from typing import ClassVar
 import pytest
 
 from odplatform.common.errors import ConfigError
-from odplatform.common.fileio import write_yaml
+from odplatform.common.fileio import read_yaml, write_yaml
 from odplatform.train import service
 from odplatform.train.config import AUGMENT_DEFAULTS, TrainConfig
 from odplatform.train.errors import TrainError
@@ -352,3 +352,115 @@ def test_tracking_initialization_failure_does_not_fail_training(prepared_workspa
     metrics = json.loads((result.run_dir / "metrics.json").read_text(encoding="utf-8"))
     assert metrics["mlflow"]["status"] == "failed"
     assert not (workspace / "mlflow.db").exists()
+
+
+def _write_primary_yolo_data(workspace) -> None:
+    """给主数据集补一份含类别表的 YOLO 配置（夹具默认只写 path: fake）。"""
+    yolo = workspace / "data" / "processed" / "dsbi" / "yolo"
+    (yolo / "images" / "val").mkdir(parents=True, exist_ok=True)
+    write_yaml(
+        yolo / "data.yaml",
+        {
+            "path": yolo.as_posix(),
+            "train": "images/train",
+            "val": "images/val",
+            "test": "images/test",
+            "names": {0: "b01", 1: "b02"},
+            "nc": 2,
+        },
+    )
+
+
+def _write_extra_dataset(workspace, name="angelina", *, names=None, task="detect") -> None:
+    """在临时工作区里造一个已划分的额外训练数据集。"""
+    names = names or {0: "b01", 1: "b02"}
+    write_yaml(
+        workspace / "configs" / "datasets" / f"{name}.yaml",
+        {
+            "name": name,
+            "task": task,
+            "source": {"format": "angelina", "dir": name},
+            "classes": list(names.values()),
+        },
+    )
+    processed = workspace / "data" / "processed" / name
+    yolo = processed / "yolo"
+    for split in ("train", "val"):
+        (yolo / "images" / split).mkdir(parents=True, exist_ok=True)
+    write_yaml(
+        yolo / "data.yaml",
+        {
+            "path": yolo.as_posix(),
+            "train": "images/train",
+            "val": "images/val",
+            "test": "images/test",
+            "names": names,
+            "nc": len(names),
+        },
+    )
+    (processed / "split.json").write_text('{"train": []}', encoding="utf-8")
+
+
+def test_extra_train_appends_only_train_split(prepared_workspace):
+    workspace, _ = prepared_workspace
+    _write_primary_yolo_data(workspace)
+    _write_extra_dataset(workspace, "angelina")
+
+    result = service.run_training(_config(extra_train=("angelina",), mlflow=False))
+
+    trainer, validator = FakeYOLO.instances
+    data_path = Path(trainer.train_kwargs["data"])
+    assert data_path == result.run_dir / "data.yaml"
+    data = read_yaml(data_path)
+    assert data["train"] == [
+        (workspace / "data" / "processed" / "dsbi" / "yolo" / "images" / "train")
+        .resolve()
+        .as_posix(),
+        (workspace / "data" / "processed" / "angelina" / "yolo" / "images" / "train")
+        .resolve()
+        .as_posix(),
+    ]
+    # 验证集与测试集仍只用主数据集自己的划分，不混入额外数据
+    assert data["val"] == "images/val"
+    assert data["test"] == "images/test"
+    assert data["names"] == {0: "b01", 1: "b02"}
+    assert validator.val_kwargs["split"] == "val"
+    assert validator.val_kwargs["data"] == str(data_path)
+
+    record = json.loads((result.run_dir / "run.json").read_text(encoding="utf-8"))
+    assert record["inputs"]["extra_train.angelina"].startswith("angelina@")
+    assert result.summary["extra_train"] == ["angelina"]
+    metrics = json.loads((result.run_dir / "metrics.json").read_text(encoding="utf-8"))
+    assert metrics["extra_train"] == ["angelina"]
+    assert metrics["config"]["extra_train"] == ["angelina"]
+
+
+def test_extra_train_class_mismatch_is_rejected_before_creating_run(prepared_workspace):
+    workspace, _ = prepared_workspace
+    _write_primary_yolo_data(workspace)
+    _write_extra_dataset(workspace, "angelina", names={0: "b01", 1: "b03"})
+
+    with pytest.raises(TrainError, match="类别表与主数据集"):
+        service.run_training(_config(extra_train=("angelina",)))
+    assert not (workspace / "runs" / "dsbi" / "train").exists()
+
+
+def test_extra_train_without_split_is_rejected(prepared_workspace):
+    workspace, _ = prepared_workspace
+    _write_primary_yolo_data(workspace)
+    _write_extra_dataset(workspace, "angelina")
+    (workspace / "data" / "processed" / "angelina" / "split.json").unlink()
+
+    with pytest.raises(TrainError, match="还没有划分好的 YOLO 数据"):
+        service.run_training(_config(extra_train=("angelina",)))
+    assert not (workspace / "runs" / "dsbi" / "train").exists()
+
+
+def test_extra_train_non_detect_dataset_is_rejected(prepared_workspace):
+    workspace, _ = prepared_workspace
+    _write_primary_yolo_data(workspace)
+    _write_extra_dataset(workspace, "angelina", task="segment")
+
+    with pytest.raises(TrainError, match="只支持检测"):
+        service.run_training(_config(extra_train=("angelina",)))
+    assert not (workspace / "runs" / "dsbi" / "train").exists()

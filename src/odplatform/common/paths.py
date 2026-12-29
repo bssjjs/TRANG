@@ -53,6 +53,12 @@ AREAS: dict[str, Area] = {
     "data/processed": Area(
         "data/processed", cleanable=True, by_dataset=True, note="数据处理结果：可以重新生成"
     ),
+    "models": Area(
+        "models",
+        cleanable=False,
+        by_dataset=False,
+        note="已归档的模型、别名与模型卡：交付产物，不随清理删除",
+    ),
 }
 
 MARKER_TEMPLATE = """\
