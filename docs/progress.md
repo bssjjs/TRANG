@@ -358,3 +358,30 @@ uv run odp data split angelina   → runs/angelina/data/20261229-113451-8411/
 - **测试与检查**：新增 `tests/infer/` 共 27 条（点位还原、跨行乱序排序、同中心稳定、非法输入；中文路径/坏图/畸形框绘制；用临时归档和假预测验证文件夹/单图、参数覆盖、阈值/权重校验、未归档 run 拒绝、来源错误、坏图失败记录；CLI 输出与注册）；全量 `uv run --no-sync ruff format --check`（156 files）、`ruff check` 通过，`pytest -q` 为 **616 passed、3 skipped**（3 个仍是 Windows 符号链接权限跳过）。
 - **已知限制**：① 推理只输出盲符框、点位、置信度、行/顺序与标注图，**不包含盲文到汉字的转写**；② 行分组是几何启发式（中心 y 容差 0.6×中位框高），倾斜/混排行页需在校对阶段处理；③ 原始预测量偏高（示例页 959 vs 503 标注），没有跨类别去重/置信度再筛选；④ 冒烟只用 1 张 DSBI 验证页，不代表任意拍摄条件泛化；⑤ Web 与导出尚未接入。
 - **下一步**：阶段 3 后续步骤（预处理/转写等）需用户指定；本轮不做 Web、转写或模型再训练。
+
+### 3.2 阶段 3 第二步：图像预处理与质量校验（2026-12-29）
+
+- **用户要求**：继续完成阶段 3 的第 2、3 步；本小节为第 2 步，第 3 步见 3.3。
+- **新增代码**：
+  - `src/odplatform/braille/preprocess.py`：`PreprocessParams`、`QualityReport`、`ImagePreprocessResult`；`read_image`/`write_image`（支持中文路径、原子写）、`estimate_skew`、`assess_quality`、`enhance`、`preprocess_image`。流程：可选缩放 → 灰度 → 极性判断 → 倾斜估计与校正 → 质量评估（拉普拉斯方差、亮度、对比度、短边、倾斜角）→ 高斯去噪 → CLAHE → 黑帽/顶帽凸点增强 → Otsu 二值化 → 按最小连通域清理。默认参数：`blur_threshold=40`、`min_contrast=12`、`min_side=320`、`max_skew_deg=8`、`denoise_kernel=3`、`dot_kernel=15`、`min_dot_area=4`、`polarity=auto`。
+  - `src/odplatform/braille/service.py` 的 `preprocess_path`：支持单图/目录（可递归），逐图生成质量结果，产物写入 `runs/<数据集>/preprocess/<运行编号>/`：`before/`（原图副本）、`after/<图名>_gray.png`、`_enhanced.png`、`_binary.png`、`preprocess.json`（schema `odp.braille.preprocess.v1`）、`report.md`、`config.yaml`、`run.json`、`run.log`；质量不通过（`ok=false`）不中止，只在报告中标“需关注/问题原因”，由用户决定重拍。
+  - `src/odplatform/cli/braille_cmd.py` 与 `cli/app.py` 登记：`odp braille preprocess --source <图片或目录> [--dataset] [--recursive] [--max-side] [--max-skew] [--blur-threshold] [--min-contrast] [--min-side] [--polarity auto|dark|light] [--dot-kernel] [--min-dot-area]`。
+- **关键修正（真实页暴露）**：首轮真实预处理运行 `runs/dsbi/preprocess/20261229-192936-98d1` 在 `Massage/M+10+recto.jpg` 上把倾斜估计成 −8° 并旋转。原因：`estimate_skew` 用固定暗点 Otsu（`THRESH_BINARY_INV`），而该页是纸面偏暗、凸点浅色（`polarity=light`），把 98% 背景当成了前景；且整页纸边/阴影会干扰投影。已改为：① 取缩小图中央 84% 区域；② 按 `polarity` 选择 Otsu 方向；③ 搜索范围与 1.02 倍阈值不变。合成测试覆盖暗点/亮点旋转 +6° 返回约 −6°、带阴影边框的浅色图返回 0。修复后重跑 `runs/dsbi/preprocess/20261229-193230-3074`：极性 light、倾斜估计/校正 0.0°、清晰度 124.977、亮度 145.139、对比度 20.159、质量通过、凸点连通域 6,901；首轮误判运行保留为排查记录，不计作当前预处理结果。
+- **测试**：`tests/braille/test_preprocess.py` 13 条（默认合成点阵、缩放、低分辨率/低对比度提示、亮点极性、空白/旋转估计、四参数非法、空图、中文路径读写、新增 3 条倾斜/浅色边框回归）；`tests/braille` 当前 35 passed，全量 `pytest` 651 passed、3 skipped（3 个为 Windows 符号链接权限跳过）；`ruff format --check`、`ruff check`、`uv lock --check` 通过。
+- **限制**：质量指标是客观测量，不能判断“是否确实为完整盲文页”；自动极性在混合光照/反光下可能误判，可显式指定 `--polarity`；当前只对 DSBI 一页做了真实冒烟，未做手机实拍批量评估；预处理尚未自动接入 `odp infer run`（目前为独立命令）。
+
+### 3.3 阶段 3 第三步：现行盲文规则解码与中文候选转写（2026-12-29）
+
+- **新增代码**：
+  - `src/odplatform/braille/tables.py`：现行盲文声母、韵母、声调、零声母拼写、数字、标点、`SILENT_MARKS`、声母简写、63 类点位映射。声母/韵母/声调/数字/部分标点按参考图核对；已核对标点为 `(5,)=，`、`(4,)=、`；`(5,6)=。`为初步映射并标可疑；`(4,5)` 按出现顺序交替输出引号；`(3,6)` 作为格式/标题/分隔类无声符号跳过且不断开音节；未确认组合不猜，输出 `〔?〕` 并标可疑。
+  - `src/odplatform/braille/decode.py`：`decode_detections` 接收检测记录（`label` 或 `class_id`、`line`、可选 `gap_before`），按行输出音节、声调、数字、标点、未知/孤立声调 token；支持零声母补写、`g/k/h` 在 i/ü 前变读 j/q/x、`z/c/s/zh/ch/sh/r` 省 `i` 等；声母简写（`b=bu`、`d=de`、`g=ge`、`h=he`、`l=le`、`m=men`、`sh=shi`、`zh=zhi`、`ch=chi`、`r=ri`、`z=zi`、`c=ci`、`s=si`）；对合法双解保留 `alt_splits`（如 `sh+i → shi` 或 `sh`+`i`=是+一；`d+uan → duan` 或 `d`+`uan`=的+晚）；`DecodeResult` 记录 `lines/tokens/cells/unknown_cells/suspicious_tokens`。
+  - `src/odplatform/braille/chinese.py`：将原 Pinyin2Hanzi 实现重写为本地 `jieba.dt.FREQ`（1–4 字词、词频≥3）+ `pypinyin`（TONE3）词级索引（约 229,666 组拼音，首次加载约 10 秒），对每行 token 做 Viterbi 选词/选字，带声调匹配、词频、`mo/me` 变体、备选切分与 `preferred_phrases` 教材词句加分；按 `token.line` 逐行转换（修复整页跨行组合被 64 上限截断导致“总在有月亮的晚上响起”误选为“总在优越两端上想起”的问题）；无候选或低频/歧义/未核实时写入 `suspicious` 与原因。
+  - `src/odplatform/braille/service.py` 的 `transcribe_run`/`load_preferred_phrases`：读取一次 `odp infer run`，逐图生成 `transcribe.json`、`transcription.txt`、`report.md`、`config.yaml`、`run.json`、`run.log` 到 `runs/<数据集>/transcribe/<运行编号>/`；`report.md` 明确写方法与限制，不声称汉字准确率。
+  - `src/odplatform/cli/braille_cmd.py`：`odp braille transcribe <infer-ref> [--phrase "教材词句"]... [--phrases 文件]`。
+  - 依赖：`uv add pypinyin jieba` 后 `pyproject.toml` 与 `uv.lock` 同步（jieba 0.42.1、pypinyin 0.56.0）；`uv lock --check` 通过。
+- **真实冒烟（必须如实阅读）**：
+  - 用 `runs/dsbi/infer/20261229-182310-0042` 直接转写：`uv run --no-sync odp braille transcribe dsbi/infer/20261229-182310-0042 --phrase "是一支" --phrase "晚上" --phrase "乡愁"` → 运行 `runs/dsbi/transcribe/20261229-192940-a550`：1 图、959 盲符、26 行、未知点位 14、可疑 token 116，产物齐全。**但转写文本基本不可用**（如“发扬，日按恩万了…”）；上游推理在该页 959 框 vs 503 GT，生产模型测试集 P≈0.47，重复/误检音节是主因，说明仅靠规则/候选不足以把端到端质量做到可验收。后续必须在校对/候选/检测阶段处理误检与去重。
+  - **GT 直接解码基准（非模型实测，不能当作系统准确率）**：对 DSBI 验证页《乡愁》（`SVNGCB1+11+recto`）原始标注按 (行,列) 排序后交给 `decode+chinese`（加教材短语），前 10 行大体得到“乡愁 / 席慕蓉 / 故乡的歌是一支清远的笛 / 总在有月亮的晚上响起 / … / 乡愁是一棵没有年轮的树 / 永不老去”；后段练习仍有错字/漏字。已确认部分错误来自 DSBI 原始标注（如“怅惘”处标成 `ch`+去声、缺 `ang`）而非模型；但 **DSBI 无中文标准文本，无法计算可复现汉字准确率，本阶段不宣称准确率数字**。
+- **测试与检查**：`tests/braille` 35 passed（预处理 13、解码 12、中文 10；中文覆盖“什么”多音、教材词句“诗人”、未知点位可疑、`mo/me`、`是一支` 的 `sh+i` 切分、`有月亮的晚上` 的 `d+uan` 切分）；全量 `pytest` 651 passed、3 skipped；`ruff format --check`（168 files）、`ruff check`、`uv lock --check` 通过。
+- **已知限制**：① 真实端到端文本受上游推理误检影响严重，当前不能作为可验收转写；② 点位表/标点仍有未核实项，未确认点输出 `〔?〕`；`(5,6)` 句号、`(4,5)` 引号、`(3,6)` 是样本观察/初步映射；③ 同音字、省写、标点缺失导致人工校对不可省；④ 未做跨框去重/置信度二次筛选、未接教材库数据、未接 Web/校对/导出；⑤ 真实预处理仅 1 页，一般化未验证。
+- **下一步（待用户指定）**：阶段 3 后续步骤或阶段 4/5（导出、后端/Web、校对、批改、教材库等）；端到端可用性优先需要解决推理误检/去重与校对交互。

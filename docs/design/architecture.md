@@ -53,23 +53,26 @@
 | `odplatform.train` | 已有（阶段 2） | 训练配置校验（含 `extra_train` 辅助训练数据）、YOLO 训练与验证集复验、`metrics.json` 与逐类指标、显存/耗时记录、MLflow 追踪；测试集不参与训练与选型 |
 | `odplatform.model` | 已有（阶段 2 第 3–5 步） | 按验证集对比训练运行、门槛校验、F1 阈值选择、ONNX 导出与模型卡/别名归档；不读取测试集 |
 | `odplatform.eval` | 已有（阶段 2 第 4 步） | 对已归档模型做一次独立测试集评估，输出 mAP、阈值化 P/R/F1、逐类/分书/点位分析与混淆矩阵 |
-| `odplatform.infer` | 已有（阶段 3 第一步） | 用已归档盲文模型对单图/文件夹推理：校验模型与权重、按模型卡阈值检测、63 类点位还原、分行排序、输出 `detections.json`/`report.md`/`annotated/`；暂不接盲文转写、预处理与 Web |
-| `odplatform.cli` | 已有 | `odp` 单一命令入口；现有 init/runs/reset/trash/data/train/model/eval/infer，后续加 web 等子命令 |
+| `odplatform.infer` | 已有（阶段 3 第一步） | 用已归档盲文模型对单图/文件夹推理：校验模型与权重、按模型卡阈值检测、63 类点位还原、分行排序、输出 `detections.json`/`report.md`/`annotated/`；尚未自动串入预处理/转写/Web |
+| `odplatform.braille` | 已有（阶段 3 第 2、3 步） | 图像预处理/质量校验（`preprocess.py`）、现行盲文规则解码（`tables.py`/`decode.py`）、本地词频+声调中文候选与教材词句加权（`chinese.py`）；`braille preprocess` 与 `braille transcribe` 两个子命令；未接 Web，校对/教材库/批改待后续 |
+| `odplatform.cli` | 已有 | `odp` 单一命令入口；现有 init/runs/reset/trash/data/train/model/eval/infer/braille，后续加 web 等子命令 |
 | `src/odplatform/data/core` | 已有 | Sample/Box/Obj 统一表示、配置、图像/任务工具 |
 
-> D2 的 COCO 读写已于 2026-12-28 补齐；DSBI/Angelina 读取、划分与质检已于 2026-12-29 完成；阶段 2 已于 2026-12-29 完成：YOLO11n 对照、YOLO26n 对照、Angelina 辅助训练、生产模型 `braille-yolo` 归档与独立测试集评估一次。当前生产模型为 YOLO11n + Angelina train 辅助训练，验证集 mAP50 0.4922、测试集 mAP50 0.4682 / mAP50-95 0.3405；阶段 3 第一步已完成 `odp infer run` 最小推理闭环（输出盲符框/类别/置信度/阅读顺序/标注图，不含汉字转写；实测见 [progress.md](../progress.md) 3.1）。实验记录与限制见 [progress.md](../progress.md) 阶段 2。
+> D2 的 COCO 读写已于 2026-12-28 补齐；DSBI/Angelina 读取、划分与质检已于 2026-12-29 完成；阶段 2 已于 2026-12-29 完成：YOLO11n 对照、YOLO26n 对照、Angelina 辅助训练、生产模型 `braille-yolo` 归档与独立测试集评估一次。当前生产模型为 YOLO11n + Angelina train 辅助训练，验证集 mAP50 0.4922、测试集 mAP50 0.4682 / mAP50-95 0.3405；阶段 3 第一步已完成 `odp infer run` 最小推理闭环；第 2 步（预处理/质量校验）与第 3 步（规则解码/中文候选）已完成并留真实运行记录，详见 [braille.md](braille.md) 与 [progress.md](../progress.md) 3.1–3.3。**注意**：当前端到端真实转写文本尚不可用，主要受上游推理误检影响；不做准确率保证。
 
-### 3.2 盲文领域模块（新增，规划）
+### 3.2 盲文领域模块（阶段 3 已落地部分）
 
-| 模块 | 职责 |
-| --- | --- |
-| `data/sources`（读取器/转换） | DSBI、Angelina 读取为统一 `Sample`；盲符框 → 63 类 YOLO 标注 |
-| `braille/preprocess` | 灰度、去噪、二值化、倾斜校正、凸点增强；质量评估 |
-| `braille/decode` | 盲符类别 → 现行盲文音节/标点/数字；阅读顺序与分行 |
-| `braille/chinese` | 拼音→中文候选、上下文选择、可疑度、教材词句加权 |
-| `braille/library` | 盲文对照表、示例教材、检索/收藏数据 |
-| `braille/grading` | 识别错误/学生错点模型、作业批改、统计 |
-| `braille/export` | TXT、Word（.docx）、标注图导出 |
+| 模块 | 状态 | 职责 |
+| --- | --- | --- |
+| `data/sources`（读取器/转换） | 已有（阶段 1） | DSBI、Angelina 读取为统一 `Sample`；盲符框 → 63 类 YOLO 标注 |
+| `braille/preprocess` | 已有（阶段 3 第 2 步） | 灰度、去噪、倾斜校正（中央区域 + 极性感知投影）、CLAHE、凸点增强、二值化；质量评估与重拍提示指标 |
+| `braille/decode` | 已有（阶段 3 第 3 步） | 盲符类别 → 现行盲文音节/声调/数字/标点；简写、变读、省写切分与可疑标记 |
+| `braille/chinese` | 已有（阶段 3 第 3 步） | 本地 jieba 词频 + pypinyin 声调词级索引，逐行 Viterbi 中文候选；教材偏好词句加权、可疑原因 |
+| `braille/library` | 规划 | 盲文对照表、示例教材、检索/收藏数据；教材词句接入转写加权 |
+| `braille/grading` | 规划 | 识别错误/学生错点模型、作业批改、统计 |
+| `braille/export` | 规划 | TXT、Word（.docx）、标注图导出 |
+
+设计细节、规则表、真实运行与限制见 [braille.md](braille.md)。
 
 ### 3.3 后端与前端（规划）
 
@@ -94,8 +97,8 @@
 | 0 备份/清理/基线 | 移到新位置、备份旧历史与旧文档、重建干净 git、建文档骨架、装依赖并验证 CUDA/YOLO 权重/Web 构建、跑通基线测试 | 本文件所在仓库干净；基线 ruff/pytest 通过；环境检查记录写入 progress.md |
 | 1 数据与划分/质检 | 补 D2 COCO；DSBI/Angelina 读取为 63 类 YOLO 数据；接入 D3 官方清单预置划分与 D4 只读质检（通用划分方法、版本目录与检查注册表未实现） | 能一键产出可训练数据集与数据清单；样本/类别统计可复现 |
 | 2 YOLO 训练与对比 | 训练 YOLO11n/YOLO26n，评估验证集，保存模型和指标，选优 | 真实权重、训练日志、评估结果、模型信息；对比表可复现 |
-| 3 D5–D8 平台链路 | 进行中：第一步 `odp infer run` 最小推理闭环已完成；后续预处理/转写等推理能力与导出/应用收口待做 | 平台命令可跑通并留运行记录；推理结果可复核 |
-| 4 后端/数据库/权限/中文 | FastAPI、SQLite、管理员/教师权限、上传/识别/校对/批改/教材/统计导出接口；盲文预处理、解码、中文候选、教材加权 | 接口测试、权限测试、中文转写与校对流程可演示 |
+| 3 D5–D8 平台链路 | 进行中：第 1 步 `odp infer run` 最小推理闭环、第 2 步 `odp braille preprocess`、第 3 步 `odp braille transcribe` 已完成；后续校对/导出/应用收口待做 | 平台命令可跑通并留运行记录；预处理、推理与规则转写结果可复核；端到端文本质量受检测误检限制 |
+| 4 后端/数据库/权限/中文 | FastAPI、SQLite、管理员/教师权限、上传/识别/校对/批改/教材/统计导出接口；教材词句接入转写加权（预处理/解码/中文候选已在阶段 3 实现，后端负责编排与人工校对） | 接口测试、权限测试、中文转写与校对流程可演示 |
 | 5 响应式 Web | 手机+电脑页面；拍照/相册/上传、识别与校对、作业批改、教材库、统计/导出、模型信息、管理员用户管理 | 手机与电脑浏览器实测；核心八项功能可走通 |
 | 6 联调/测试/演示 | 端到端联调，演示学生、作业与教材数据；里程碑测试与回归 | 完整演示脚本跑通；自动化测试覆盖关键路径 |
 | 7 文档/验收/收尾 | README、使用说明、测试/验收记录、最终检查与提交 | 用户按清单验收；工作区干净、可复现 |

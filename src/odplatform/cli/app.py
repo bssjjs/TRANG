@@ -31,6 +31,7 @@ LAZY_COMMANDS: dict[str, str] = {
     "model": "odplatform.cli.model_cmd:model_group",
     "eval": "odplatform.cli.eval_cmd:eval_group",
     "infer": "odplatform.cli.infer_cmd:infer_group",
+    "braille": "odplatform.cli.braille_cmd:braille_group",
 }
 
 
