@@ -1,6 +1,9 @@
 # 数据集 dsbi 的配置：由 odp data new 生成的初稿，确认无误后提交进 git。
 # 这是人写的文件：程序只读，不会改写它。
 name: dsbi
+split:
+  method: preset
+  preset: dsbi  # 官方 26/88 页清单，训练页内留 6 页做验证
 source:
   format: dsbi  # 可选的格式：angelina、coco、dsbi、labelme、voc、yolo
   dir: dsbi  # 原始数据目录，相对 data/raw/

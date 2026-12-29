@@ -2,7 +2,7 @@
 
 面向盲校教师、盲文教育工作者和盲文资料整理人员的盲文识别、转写、校对与作业批改系统。项目在 ODPlatform 通用视觉平台的基础上扩展：用 YOLO 检测盲文盲符（2×3 点阵单元格），结合现行盲文规则、中文候选与人工校对，完成“拍照/上传 → 图像预处理 → 盲符检测 → 盲文转写 → 中文校对 → 作业批改 → 统计导出”的完整流程。
 
-> **当前状态：阶段 0 已完成；阶段 1 进行中。** 已完成 D2 COCO 补全、DSBI/Angelina 两个盲文数据读取器与 YOLO 格式转换（真实数据审计通过）；D3 划分、D4 质检与后续训练/Web 业务功能待做。阶段进度见 [docs/progress.md](docs/progress.md)。
+> **当前状态：阶段 0、阶段 1 已完成；阶段 2 未开始。** 已完成 D2 COCO 补全、DSBI/Angelina 读取与 YOLO 转换（真实数据审计通过）、D3 按官方清单划分并生成带 `data.yaml` 的 YOLO 训练目录、D4 数据质检（两份真实数据均 0 个错误）；后续 YOLO 训练对比、Web 业务功能待做。阶段进度见 [docs/progress.md](docs/progress.md)。
 
 ## 目标用户与核心能力
 
@@ -41,15 +41,23 @@ uv sync
 uv run odp --version
 uv run odp --help
 
-# 数据接入（两份盲文数据已接入统一表示并转成 YOLO 检测数据集）
+# 数据接入、划分与质检（两份盲文数据已接入统一表示并生成可训练的 YOLO 数据集）
+uv run odp data new dsbi --format dsbi
+uv run odp data new angelina --format angelina
 uv run odp data convert dsbi --to yolo
 uv run odp data convert angelina --to yolo
+uv run odp data split dsbi
+uv run odp data split angelina
+uv run odp data check dsbi
+uv run odp data check angelina
 
 # 代码检查与测试
 uv run ruff format --check
 uv run ruff check
 uv run pytest
 ```
+
+`data split` 读取配置里的 `split` 字段（当前两份数据都用 `method: preset`：DSBI 按官方 26/88 页清单、训练页内按书/页留 6 页验证；Angelina 按各组 `train.txt/val.txt/test.txt`），产出 `data/processed/<数据集>/split.json` 与 `data/processed/<数据集>/yolo/`（含 `images/{train,val,test}`、`labels/{train,val,test}`、`data.yaml`、`classes.txt`）。`data check` 只读检查图像、标签、类别统计、泄漏风险与 YOLO 目录一致性，报告写入 `runs/<数据集>/data/<运行编号>/report.md`（另有 `report.json`、样张叠加图和拼接图）；有错误时退出码非 0，不改数据。
 
 Web 前端已有可构建的骨架（`apps/web/`，后续阶段再补业务页面）；后端服务、训练与推理命令将在后续阶段逐步加入。当前阶段不要按旧版 ODPlatform 教程的目录结构或命令查找功能。
 
@@ -67,8 +75,8 @@ ODPlatform/
 ├─ src/odplatform/       # Python 代码：common、reset、data 等（后续扩展 train/eval/infer/web）
 ├─ tests/                # 自动化测试（与源码对应，不打真实工作区）
 ├─ docs/                 # 需求、设计、阶段进度
-├─ configs/              # 数据集配置（dsbi.yaml、angelina.yaml）与后续流程配置
-├─ data/                 # 原始与处理后的数据（不提交）
+├─ configs/              # 数据集配置（dsbi.yaml、angelina.yaml，含 split 规则）与后续流程配置
+├─ data/                 # 原始与处理后的数据（不提交）；processed/<数据集>/yolo/ 可直接用于训练
 ├─ runs/                 # 数据处理、训练、评估、推理的运行产物（不提交）
 └─ apps/web/             # 响应式前端（后续阶段）
 ```

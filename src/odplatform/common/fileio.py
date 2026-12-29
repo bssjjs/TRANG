@@ -58,6 +58,26 @@ def atomic_write_text(path: Path, text: str) -> None:
         tmp.unlink(missing_ok=True)  # 失败时清理临时文件；成功时它已经被改名，这一步什么也不做
 
 
+def atomic_write_bytes(path: Path, data: bytes) -> None:
+    """原子地写入一个二进制文件（例如图片），要么是新的完整文件，要么旧文件原封不动。
+
+    Args:
+        path: 目标文件，父目录不存在时自动创建。
+        data: 完整的文件字节。
+    """
+    path = Path(path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_name(f".{path.name}.{os.getpid()}.tmp")
+    try:
+        with tmp.open("wb") as f:
+            f.write(data)
+            f.flush()
+            os.fsync(f.fileno())
+        tmp.replace(path)
+    finally:
+        tmp.unlink(missing_ok=True)
+
+
 # ---------------------------------------------------------------- JSON
 def _json_default(obj: Any) -> Any:
     """json 不认识的类型在这里转换：路径写成正斜杠字符串，时间写成 ISO 格式，集合排序后写成列表。"""

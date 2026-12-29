@@ -7,7 +7,7 @@
 | 阶段 | 状态 | 说明 |
 | --- | --- | --- |
 | 0 备份、清理、文档骨架、环境基线 | 已完成 | 迁移、备份、新文档、CUDA/依赖、YOLO 权重、Web 构建、基线测试与首提交均已完成 |
-| 1 数据接入、划分与质检 | 进行中 | D2 COCO、DSBI/Angelina 读取与 YOLO 转换已完成；D3 划分、D4 质检待做 |
+| 1 数据接入、划分与质检 | 已完成 | D2 COCO、DSBI/Angelina 读取与 YOLO 转换、D3 划分、D4 质检均已完成；两份真实数据质检 0 错误 |
 | 2 YOLO 训练与对比 | 未开始 | YOLO11n/YOLO26n、评估与选优 |
 | 3 D5–D8 平台链路 | 未开始 | 训练归档、评估阈值、导出、推理 |
 | 4 后端/数据库/权限/中文 | 未开始 | FastAPI、SQLite、RBAC、预处理/解码/中文/教材 |
@@ -163,3 +163,57 @@ uv run pytest -q              →  456 passed, 3 skipped in 15.74s
 - 说明：3 个 skip 仍是 Windows 创建软链接权限相关；本阶段测试连跑的 79 个均为新增读取器/点位测试。
 - 文档：`docs/design/data.md` 已更新接入实现、数据布局、追溯与审计结果；`README.md` 同步当前阶段状态。
 - 遗留与下一步：官方 split 尚未并入配置/清单、YOLO 输出尚无带路径的 `data.yaml`；下一步做阶段 1 第 5 步 D3 划分（保留 DSBI 官方 test，训练/验证按书/页分组，Angelina 按官方划分）与第 6 步 D4 质检。
+
+### 1.3 D3 划分与 YOLO 训练目录（2026-12-29，阶段 1 第 5 步）
+
+- 目标：按官方清单固定划分 train/val/test（不随机打乱、不拆散同一页正反面），把划分记录固化到 `split.json`，并生成 Ultralytics 可直接使用的 `images/{train,val,test}`、`labels/{train,val,test}`、`data.yaml` 目录。
+- 新增：
+  - `src/odplatform/data/split/`：`errors.py`（`SplitError`）、`registry.py`（方法注册表 `SPLITS` 与预置方案注册表 `PRESETS`）、`methods/`（`hash`、`random`、`stratified`、`group` 四种可复用划分方法）、`presets/`（`dsbi`、`angelina` 两套官方清单预置）、`service.py`（加载清单与追溯、调用规则、写出 `split.json` 与 YOLO 目录）。
+  - `tests/data/test_split.py`（25 个测试）：规则、注册表、命令行、错误提示、`split.json` 字段与 YOLO 目录一致性；测试只在临时工作区运行。
+- 修改：
+  - `src/odplatform/data/core/config.py`：数据集配置支持 `split` 段（`SplitConfig`：`method`、`preset`、可选 `seed` 等；旧配置不写 `split` 仍能加载，运行 `data split` 时再报缺配置）。
+  - `configs/datasets/dsbi.yaml`、`configs/datasets/angelina.yaml`：加入 `split: {method: preset, preset: dsbi|angelina}`。
+  - `src/odplatform/cli/data_cmd.py`：新增 `odp data split <数据集>`，把 `split.json` 与 `data.yaml` 路径写进运行记录。
+  - `data/raw/dsbi/splits/train.txt`、`test.txt`：从 DSBI 仓库根目录原样复制的官方 26/88 页清单（放在 `data/raw`，不提交）。
+- 划分规则与理由：
+  - **DSBI**：官方 `train.txt` 26 页全部作为训练候选，`test.txt` 88 页全部作为测试集；在 26 页训练候选内固定留 6 页作验证（`Massage/M+9`、`Massage/M+10`、`Math/math+9`、`Math/math+10`、`Ordinary Printed Document/OPD+3`、`Shaver Yang Fengting/SYF+5`）。同一页的 recto/verso 永远进同一集合；按页对应而不是按图片随机。结果：train 40 张（20 页）、val 12 张（6 页）、test 176 张（88 页），框数分别 14,252 / 5,783 / 71,220。官方 test 含 4 本与训练同书但不同页的书（Massage、Math、Ordinary Printed Document、Shaver Yang Fengting）和 3 本训练未见过的书（Fundamentals of Massage、Ninth Grade Chinese Book 1/2）：这是官方按页划分，质检对同书跨集合报 `split.book_overlap` 警告，不报泄漏错误。
+  - **Angelina**：完全采用各组官方 `train.txt`/`val.txt`/`test.txt`：books 169/43、handwritten 22/6、not_braille 44 全部 train（负样本）、uploaded 50 全部 test；合计 train 235、val 49、test 50，框数 57,551 / 14,699 / 13,013。官方 books 与 handwritten 内部按图片划分，所以同书/同组会跨 train/val，质检报 `split.group_overlap` 警告；保留官方划分以便结果可复现和与上游对比，不自行重划。
+  - 划分产物 `data/processed/<数据集>/split.json` 字段：`dataset`、`method`、`preset`、`manifest_sha256`（绑定当前样本清单，清单变了必须重新划分）、`assignments`（`{split: [样本 ID...]}`）、`counts`（各集合样本数与前目标数）、`classes`（各集合类别计数）、`notes`（规则与已知注意点）。
+- 真实结果与运行记录：
+
+```text
+uv run odp data split dsbi       → runs/dsbi/data/20261229-113449-fe09/
+uv run odp data split angelina   → runs/angelina/data/20261229-113451-8411/
+```
+
+- 产物：`data/processed/dsbi/yolo/`、`data/processed/angelina/yolo/` 各有 `images/{train,val,test}/`、`labels/{train,val,test}/`、`data.yaml`、`classes.txt`；标签按样本相对路径镜像（如 `labels/test/uploaded/...txt`），`data.yaml` 的 `path` 是本机绝对路径，`train/val/test` 指向 `images/<split>`，`nc=63`，`names=b01…b63`。图片文件用硬链接/复制接入，不重编码、不改原图。
+- 检查与测试：`tests/data/test_split.py` 25 passed；阶段 1 收尾全量 `pytest -q` 为 480 passed、3 skipped（Windows 软链接权限），ruff 格式与检查通过。
+
+### 1.4 D4 数据质检（2026-12-29，阶段 1 第 6 步）
+
+- 目标：训练前只读检查图像、标签、类别分布、划分泄漏与 YOLO 目录一致性，输出可读报告和可视化样张；零错误才允许进入训练。
+- 新增：
+  - `src/odplatform/data/validate/`：`errors.py`（`CheckError`）、`service.py`（`check_dataset`：读清单/追溯/划分/`data.yaml`，执行检查，生成 findings、报告与样张；`_boxes_match` 用类别分组后的“未匹配框最近邻贪心”比较清单与标签，坐标容差 0.05 像素）、`report.py`（`report.json`、`report.md` 渲染与叠加/拼接图）、`visuals.py`（选样张、画清单框与颜色、生成 `samples/` 与 `overlay_mosaic.jpg`）。
+  - `tests/data/test_validate.py`（10 个测试）：干净数据通过并出报告/叠加图/拼接图；CLI 通过→失败；坏图/尺寸/过小/缺图缺标签/空标签/多出文件；坏格式/未知类/越界/重复/不一致/给未标注样本放标签；类别缺失/训练未见/不均衡/训练罕见/小目标/未标注；`_boxes_match` 相邻小框回归；划分覆盖/重复/哈希/计数/类别表；页面泄漏；`data.yaml` 与 YOLO 目录问题；缺转换/划分产物的 `CheckError` 提示。
+  - `src/odplatform/common/fileio.py` 增加 `atomic_write_bytes`（选中的样张裁剪/拼接字节原子落盘）与对应测试。
+- 修改：
+  - `src/odplatform/data/validate/service.py` 修复 `_boxes_match`：原实现按 `(x1,y1,x2,y2)` 排序逐对比较；两份真实数据里有大量相邻小框 x1 只差约 `1e-5` 像素，排序会因浮点误差交换相邻框，导致 Angelina 184 个“清单与标签不一致”误报。现按类别分组，对每个清单框在未匹配标签框中找最近者（近邻偏差 >0.05 像素才算不一致），保留类别集合与数量必须相等；真实数据复跑后误报归零。
+  - `src/odplatform/cli/data_cmd.py`：新增 `odp data check <数据集>`；有错误时抛 `CheckError`（退出码非 0，提示报告路径），但仍保留当次运行报告。
+- 检查项（只读，不改数据）：
+  - 图像：不可读 `image.unreadable`、实际显示尺寸与清单不符 `image.dimensions`、短边过小 `image.too_small`（阈值 32px）、EXIF 需要旋转 `image.exif_rotated`（信息项，按显示方向校验）。
+  - YOLO 文件：`data.yaml` 的 `path`/`names`/`nc`/`train`/`val`/`test` 与配置一致 `yolo.data_yaml`；缺图 `yolo.missing_image`、缺标签 `yolo.missing_label`、多余文件 `yolo.extra_file`。
+  - 标签：`label.missing`、`label.unexpected`（给 unlabeled 样本放了标签）、`label.malformed`（非 5 列/非有限数/负宽高）、`label.empty`（labeled 样本空标签）、`label.unknown_class`、`label.duplicate`、`label.out_of_bounds`、`label.inconsistent`（与清单框不一致）。
+  - 划分：`split.coverage`（重复/漏样本）、`split.manifest_mismatch`（清单哈希变了）、`split.counts`、`split.classes`、`split.page_leak`（同一页跨集合，错误）、`split.book_overlap`（同书跨集合，警告）。
+  - 类别与数据：`classes.missing`（全数据集没有的类）、`classes.unseen_in_train`、`classes.imbalance`（非零最多/最少 ≥10 倍）、`classes.rare_train`（训练集 0<框数<10）、`data.unlabeled`、`data.no_negatives`（信息项；无 no_objects 样本）、`label.small_targets`（短边 <16px，占比 >20% 警告，否则信息项）。
+- 真实数据结果（`odp data check`，均退出码 0、0 个错误）：
+
+| 数据集 | 样本/框 | 已标注/无目标/未标注 | 错误 | 警告 | 说明 | 叠加图 | 运行记录 |
+| --- | --- | --- | ---: | ---: | ---: | ---: | --- |
+| DSBI | 228 / 91,255 | 220 / 8 / 0 | 0 | 5 | 1 | 6 张 + 拼接图 | `runs/dsbi/data/20261229-114308-b650/` |
+| Angelina | 334 / 85,263 | 290 / 44 / 0 | 0 | 6 | 1 | 6 张 + 拼接图 | `runs/angelina/data/20261229-114302-95ad/` |
+
+- DSBI 检查结论：无坏图、无越界、无重复、无标签不一致、无页面泄漏；4 条 `split.book_overlap`（Massage、Math、Ordinary Printed Document、Shaver Yang Fengting，官方按页划分的已知现象），1 条 `classes.imbalance`（b16 4287 / b63 168，25.5 倍），1 条说明 `label.small_targets`（短边 <16px 共 3 个，约 0.0%）；图像宽 1698–1764、高 2334–2384，无 EXIF 旋转。
+- Angelina 检查结论：无坏图、无越界、无重复、无标签不一致、无页面泄漏；2 条 `split.group_overlap`（books、handwritten，官方按图划分的已知现象），`classes.missing` 1 条（b41），`classes.unseen_in_train` 1 条（b12、b39、b57、b59），`classes.imbalance` 1 条（b21 7472 / b57 2，3736 倍），`classes.rare_train` 1 条（b16 2、b20 5、b56 4、b61 5），说明 `label.small_targets`（3118 个，3.7%）；图像宽 500–2400、高 351–3000。上述类别问题保留记录、不阻止训练，但阶段 2 评估必须按类别报告，不把少数类退化只归因于模型。
+- 说明：报告在 `runs/<数据集>/data/<运行编号>/report.md`、`report.json`、`samples/`、`overlay_mosaic.jpg`；`data.yaml` 的 `path` 是本机绝对路径，换机器后需重新 `odp data split`，否则 `data check` 会报 `yolo.data_yaml`。
+- 收尾：`uv run --no-sync ruff format/check` 通过；全量 `uv run --no-sync pytest -q` 为 480 passed、3 skipped（Windows 软链接权限）；阶段 1 六步（D2 COCO、DSBI 读取、Angelina 读取、统一类别、D3 划分、D4 质检）全部完成。
+- 下一步（阶段 2，未开始）：用 YOLO11n / YOLO26n 在 DSBI 上训练并对比，再评估类别指标与选优；在本轮用户明确要求前不启动训练。

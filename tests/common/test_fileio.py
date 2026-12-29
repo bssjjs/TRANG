@@ -34,6 +34,14 @@ def test_atomic_write_keeps_old_file_when_interrupted(tmp_path, monkeypatch):
     assert [p.name for p in tmp_path.iterdir()] == ["record.json"]
 
 
+def test_atomic_write_bytes_writes_exact_bytes(tmp_path):
+    """二进制原子写入：内容原样落盘，父目录自动创建，不留下临时文件。"""
+    target = tmp_path / "img" / "x.bin"
+    fileio.atomic_write_bytes(target, b"\x00\x01\xffhello")
+    assert target.read_bytes() == b"\x00\x01\xffhello"
+    assert [p.name for p in target.parent.iterdir()] == ["x.bin"]
+
+
 # ---------------------------------------------------------------- JSON
 def test_json_round_trip_with_chinese_path_and_time(tmp_path):
     """JSON 读写往返：中文不转义，路径写成正斜杠字符串，时间写成 ISO 格式。"""

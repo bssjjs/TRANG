@@ -58,7 +58,7 @@
 5. 用脚本复核：图像数、标注文件数、总框数、每类数量、越界框、重复/冲突样本；把统计写入运行记录和 `docs/progress.md`。
 6. 划分与质检按平台 D3/D4 设计接入；所有结果可重新生成，原始数据只读。
 
-> 状态（2026-12-29）：第 1–4 项已完成；第 5 项已完成首轮核对；第 6 项（D3 划分、D4 质检）尚未开始。官方 split 标记尚未并入配置/清单，待 D3 处理。
+> 状态（2026-12-29）：第 1–6 项全部完成；D3 划分与 D4 质检已接入并跑通两份真实数据，详见下文第 6、7 节。
 
 ## 5. 已实现的接入（阶段 1 第 2–4 步）
 
@@ -102,4 +102,29 @@ uv run odp data convert angelina --to yolo
 
 - 产物：`data/processed/<数据集>/manifest.jsonl`、`provenance.jsonl`、`convert/yolo/images/`（`rglob('*.jpg')` 228 / 334 张）、`convert/yolo/labels/`（228 / 334 个 txt）、`convert/yolo/classes.txt`（63 行 b01–b63）。YOLO 标签行数分别为 91,255 / 85,263，与清单目标数一致；类别编号均在 0–62；清单与追溯的 id 顺序一一对应。
 - 运行记录：`runs/dsbi/data/20261229-104622-8124/`、`runs/angelina/data/20261229-104624-7962/`（各含 `run.json` 与 `run.log`）。
-- 注意：当前 YOLO 输出只有 `classes.txt`，尚无 `data.yaml`；D3 划分完成后由训练准备阶段生成带训练/验证路径的 `data.yaml`（或等效配置）。`data.yaml` 与官方 split 的衔接留待阶段 2 训练前完成。
+- 注意：上面第 5 节的 `convert/yolo/` 是转换原始产物，只有 `classes.txt`；D3 之后可直接训练的是 `data/processed/<数据集>/yolo/`（由 `odp data split` 生成，含 `images/{train,val,test}`、`labels/{train,val,test}`、`data.yaml`、`classes.txt`），见第 6 节。
+
+## 6. D3 划分（2026-12-29）
+
+- 配置文件新增 `split` 段，两份数据集都使用 `method: preset`：
+  - `configs/datasets/dsbi.yaml`：`preset: dsbi`。官方根目录 `train.txt`（26 页）和 `test.txt`（88 页）已复制到 `data/raw/dsbi/splits/`（不提交 git）。88 个官方测试页全部作为 `test`；26 个训练页内固定留 6 页做验证：`Massage/M+9`、`Massage/M+10`、`Math/math+9`、`Math/math+10`、`Ordinary Printed Document/OPD+3`、`Shaver Yang Fengting/SYF+5`。同一页的 recto/verso 始终进同一集合。结果：train 40 张/20 页、14,252 框；val 12 张/6 页、5,783 框；test 176 张/88 页、71,220 框。
+  - `configs/datasets/angelina.yaml`：`preset: angelina`。按 books/handwritten/not_braille/uploaded 各自官方 `train.txt/val.txt/test.txt`；结果 train 235、val 49、test 50（框数 57,551 / 14,699 / 13,013）。books、handwritten 官方按图片划分 train/val，所以同书/同组会跨集合；保留官方划分并在质检中给警告，不自行重划。
+- 命令：`uv run odp data split dsbi`（运行 `runs/dsbi/data/20261229-113449-fe09/`）、`uv run odp data split angelina`（运行 `runs/angelina/data/20261229-113451-8411/`）。
+- 产物：`data/processed/<数据集>/split.json`（`manifest_sha256`、`assignments`、`counts`、`classes`、`notes`、`method`、`preset` 等）；`data/processed/<数据集>/yolo/` 下按 `images/{train,val,test}/` 与 `labels/{train,val,test}/` 镜像样本相对路径；`data.yaml` 中 `path` 为当前机器绝对路径、`train/val/test` 指向 `images/<split>`、`nc: 63`、`names: [b01…b63]`。换机器后重跑 `odp data split` 更新 `data.yaml` 的绝对路径。
+- 已知情况：DSBI 官方 test 既有与训练同书不同页的 4 本书（Massage、Math、Ordinary Printed Document、Shaver Yang Fengting），也有 3 本训练未见的书（Fundamentals of Massage、Ninth Grade Chinese Book 1/2）；这不是按整本书严格隔离，质检只给 `split.book_overlap` 警告。Angelina 的 b41 全数据集缺失、b12/b39/b57/b59 只在测试集出现，阶段 2 评估需按类别解读。
+
+## 7. D4 质检（2026-12-29）
+
+- 命令：`uv run odp data check dsbi`、`uv run odp data check angelina`；只读检查，报告输出到 `runs/<数据集>/data/<运行编号>/report.md`（同目录有 `report.json`、`samples/` 叠加图和 `overlay_mosaic.jpg`）。有错误时退出码非 0、提示报告位置，不修改数据。
+- 检查范围：图像可读/尺寸/过小/EXIF；`data.yaml`、缺图缺标签与多余文件；标签格式、类别、越界、重复、与清单一致性；划分覆盖/重复/哈希/计数/类别表/页面泄漏；类别缺失、训练未见、类别不均衡、训练罕见类、小目标、未标注/无负样本统计。
+- 真实结果（均 0 个错误）：
+
+| 数据集 | 样本/框 | 状态（labeled/no_objects/unlabeled） | 警告 | 说明 | 运行记录 |
+| --- | --- | --- | ---: | ---: | --- |
+| DSBI | 228 / 91,255 | 220 / 8 / 0 | 5 | 1 | `runs/dsbi/data/20261229-114308-b650/` |
+| Angelina | 334 / 85,263 | 290 / 44 / 0 | 6 | 1 | `runs/angelina/data/20261229-114302-95ad/` |
+
+- DSBI 警告：`split.book_overlap` ×4（Massage、Math、Ordinary Printed Document、Shaver Yang Fengting）；`classes.imbalance`（b16 4287 / b63 168，25.5 倍）。说明：`label.small_targets` 3 个（短边 <16px，约 0.0%）。无坏图/越界/重复/不一致/页面泄漏。
+- Angelina 警告：`split.group_overlap` ×2（books、handwritten）；`classes.missing`（b41）；`classes.unseen_in_train`（b12、b39、b57、b59）；`classes.imbalance`（b21 7472 / b57 2，3736 倍）；`classes.rare_train`（b16 2、b20 5、b56 4、b61 5）。说明：`label.small_targets` 3118 个（3.7%）。无坏图/越界/重复/不一致/页面泄漏。
+- 修复记录：首轮 `odp data check angelina` 报 184 个 `label.inconsistent`。排查为 `_boxes_match` 按框坐标排序后逐对比较，遇到相邻小框 x1 只差约 `1e-5` 像素时排序交换导致误配（贪心最近邻匹配全部在 `1e-5` 像素内对上）；改为类别分组后按“未匹配标签框最近邻”比较（容差 0.05 像素），复跑归零。
+- 阶段 1 收尾检查：全量 `uv run --no-sync pytest -q` 为 480 passed、3 skipped（Windows 软链接权限）；ruff 通过。测试不写真实工作区，真实产物在 `data/processed/` 与 `runs/`，均被 git 忽略。

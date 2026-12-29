@@ -25,8 +25,9 @@ from odplatform.common.fileio import read_yaml
 from odplatform.common.paths import dataset_config_path, get_workspace
 from odplatform.data.core.tasks import TASKS
 
-TOP_KEYS = ("name", "task", "source", "classes", "display_names")  # 顶层允许的字段
+TOP_KEYS = ("name", "task", "source", "classes", "display_names", "split")  # 顶层允许的字段
 SOURCE_KEYS = ("format", "dir", "missing_label")  # source 段允许的字段
+SPLIT_KEYS = ("method", "preset")  # split 段允许的字段
 MISSING_LABEL = ("unlabeled", "no_objects")  # 缺少标注文件时的两种解释
 
 
@@ -46,6 +47,19 @@ class SourceConfig:
 
 
 @dataclass(frozen=True)
+class SplitConfig:
+    """数据集怎么划分训练、验证、测试集。
+
+    Attributes:
+        method: 划分方法，例如 "preset"（按数据集预置的官方方案）。这里不检查有没有这个方法：按名字查表时会检查。
+        preset: 预置方案名，method 为 preset 时必填，例如 "dsbi"。
+    """
+
+    method: str = "preset"
+    preset: str | None = None
+
+
+@dataclass(frozen=True)
 class DatasetConfig:
     """一个数据集的配置。
 
@@ -55,6 +69,7 @@ class DatasetConfig:
         classes: 类别表，顺序就是类别编号。
         display_names: 类别的显示名（画框时用），可以只写一部分。
         task: 任务类型，TASKS 之一；不写时是 detect。
+        split: 划分方式；不写时表示尚未配置划分，odp data split 会提示补上。
     """
 
     name: str
@@ -62,6 +77,7 @@ class DatasetConfig:
     classes: tuple[str, ...]
     display_names: dict[str, str] = field(default_factory=dict)
     task: str = "detect"
+    split: SplitConfig | None = None
 
 
 def load_dataset_config(name: str) -> DatasetConfig:
@@ -144,13 +160,39 @@ def parse_dataset_config(data: dict[str, Any], *, name: str, where: str) -> Data
             "先在 classes 里加上，或者删掉这几项",
         )
 
+    split = _parse_split(data.get("split"), where)
+
     return DatasetConfig(
         name=name,
         source=SourceConfig(source["format"].strip(), source["dir"].strip(), missing),
         classes=tuple(classes),
         display_names={str(k): str(v) for k, v in display.items()},
         task=task,
+        split=split,
     )
+
+
+def _parse_split(value: Any, where: str) -> SplitConfig | None:
+    """校验可选的 split 段；没有写时返回 None，表示还没有配置划分方式。"""
+    if value is None:
+        return None
+    if not isinstance(value, dict):
+        raise _error(where, "split", "应当是一组字段", "写成 {method: preset, preset: 方案名}")
+    _check_keys(value, SPLIT_KEYS, where, "split.")
+    method = value.get("method", "preset")
+    if not isinstance(method, str) or not method.strip():
+        raise _error(where, "split.method", "必须是非空的文字", "例如 method: preset")
+    preset = value.get("preset")
+    if preset is not None and (not isinstance(preset, str) or not preset.strip()):
+        raise _error(where, "split.preset", "必须是非空的文字", "例如 preset: dsbi")
+    if method.strip() == "preset" and not preset:
+        raise _error(
+            where,
+            "split.preset",
+            "method 为 preset 时必须指定预置方案名",
+            "例如加一行 preset: dsbi",
+        )
+    return SplitConfig(method=method.strip(), preset=preset.strip() if preset else None)
 
 
 def _check_keys(data: dict[str, Any], allowed: tuple[str, ...], where: str, prefix: str) -> None:
