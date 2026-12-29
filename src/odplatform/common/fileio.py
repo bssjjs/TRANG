@@ -78,6 +78,18 @@ def atomic_write_bytes(path: Path, data: bytes) -> None:
         tmp.unlink(missing_ok=True)
 
 
+def read_bytes(path: Path) -> bytes:
+    """读取一个二进制文件（例如导出图片、压缩包）。
+
+    Args:
+        path: 要读取的文件路径。
+
+    Returns:
+        文件完整字节内容。
+    """
+    return Path(path).read_bytes()
+
+
 # ---------------------------------------------------------------- JSON
 def _json_default(obj: Any) -> Any:
     """json 不认识的类型在这里转换：路径写成正斜杠字符串，时间写成 ISO 格式，集合排序后写成列表。"""

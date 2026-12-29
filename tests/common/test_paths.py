@@ -184,6 +184,14 @@ def test_configs_and_raw_data_are_protected(workspace):
     assert not paths.is_protected(workspace / "data" / "processed" / "helmet")
 
 
+def test_var_area_is_registered_and_protected(workspace):
+    """Web 业务数据不可清理，也不允许被 reset 移动。"""
+    assert paths.var_dir() == workspace / "var"
+    assert not paths.AREAS["var"].cleanable
+    assert paths.is_protected(workspace / "var" / "api" / "app.db")
+    assert paths.protected_reason(workspace / "var") == "是受保护的 var，或在它里面"
+
+
 def test_dataset_paths(workspace):
     """数据集配置、处理结果、原始数据目录的位置。"""
     assert paths.dataset_config_path("helmet") == workspace / "configs" / "datasets" / "helmet.yaml"

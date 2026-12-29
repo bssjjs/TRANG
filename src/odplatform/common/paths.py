@@ -59,6 +59,12 @@ AREAS: dict[str, Area] = {
         by_dataset=False,
         note="已归档的模型、别名与模型卡：交付产物，不随清理删除",
     ),
+    "var": Area(
+        "var",
+        cleanable=False,
+        by_dataset=False,
+        note="Web 业务数据：数据库、上传原图、识别结果与导出文件，不可清理",
+    ),
 }
 
 MARKER_TEMPLATE = """\
@@ -71,7 +77,7 @@ version: 1
 
 # 受保护的条目（ADR 0012）：清理和恢复的第二道防线，与区域表分开维护。
 # 即使区域表写错了，这里列出的条目（以及它们的内部和上级目录）也删不到。
-PROTECTED = (MARKER, ".odp", "configs", "data/raw")
+PROTECTED = (MARKER, ".odp", "configs", "data/raw", "var")
 
 
 def find_workspace(start: Path) -> Path | None:
@@ -142,6 +148,11 @@ def area_dir(name: str) -> Path:
 def runs_dir() -> Path:
     """运行记录的根目录：<工作区>/runs。"""
     return area_dir("runs")
+
+
+def var_dir() -> Path:
+    """Web 业务数据根目录：<工作区>/var。数据库、上传原图与导出文件都放在这里。"""
+    return area_dir("var")
 
 
 def trash_dir() -> Path:
