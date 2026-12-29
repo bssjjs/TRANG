@@ -38,7 +38,7 @@
 - 选择集：来源训练运行的 **验证集**（当前 DSBI 12 张、5,783 个框）；`odp model build` 用 `best.pt` 在验证集上推理，阈值候选 0.01–0.90（步长 0.05）。
 - 判据：F1（micro，类别感知匹配，IoU=0.5）最高；并列时依次取更高 recall、更低阈值；最高 F1 为 0 时给出兜底阈值 0.25 并标记 `fallback=true`。
 - `threshold.json` 保存所有候选的 tp/fp/fn/precision/recall/f1/localization_recall 与最终选择；`model.json` 与 `README.md` 同步展示最终阈值和选择依据。
-- 该阈值只由验证集确定，阶段 4 的在线推理应读取归档的阈值与类别表，不在 Web 端另设一套未经记录的口径。
+- 该阈值只由验证集确定；阶段 4 已实现 Web 识别读取归档模型卡的类别表与默认阈值：未设置覆盖值时使用模型卡阈值（`effective=0.15`），管理员在“模型与设置”页设置 0.0001–1 的覆盖值时经 `PUT /api/system/model/threshold` 保存到 `var/api` 的设置表并记录来源，识别与重新识别使用该 `effective` 值；恢复默认即删除覆盖值。Web 不重训模型、不改写模型卡。
 
 ## 5. 测试集评估（`odp eval run --part test`）
 
@@ -57,7 +57,7 @@
 - 验证集仅 12 张（5,783 框）且存在 `split.book_overlap` 警告，指标适合阶段内方案对照，不应作为独立泛化结论；测试集含 3 本训练未见的书，独立评估结论以测试报告为准。
 - DSBI 标注框由网格线生成，与凸点中心存在 1–4 px 口径差异；模型学习该口径，推理框会继承同样的定位偏差。
 - 阈值化指标使用贪心一对一匹配；同一 GT 只计一次，重复预测按 FP 计入。详细匹配规则见 `docs/design/data.md` 与 `odplatform/eval/analysis.py` 文档字符串。
-- ONNX 已通过导出检查，但当前 Web/CLI 推理仍使用 `model.pt`；后续如切 ONNX 需补充一致性验证。
+- ONNX 已通过导出检查，但当前 Web/CLI 推理仍使用 `model.pt`；阶段 4 的 Web 识别复用 `infer.run_inference`（仍为 `model.pt`），后续如切 ONNX 需补充一致性验证。
 
 ## 7. 阶段 2 落地结果（2026-12-29）
 
