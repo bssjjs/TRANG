@@ -146,6 +146,7 @@ def _config(**changes):
         "max_det": 1000,
         "optimizer": "auto",
         "verbose": False,
+        "mlflow": False,
         "augment": dict(AUGMENT_DEFAULTS),
     }
     values.update(changes)
@@ -278,3 +279,76 @@ def test_missing_dataset_config_uses_common_error(prepared_workspace):
     (workspace / "configs" / "datasets" / "dsbi.yaml").unlink()
     with pytest.raises(ConfigError):
         service.run_training(_config())
+
+
+def test_disabled_mlflow_creates_no_tracking_files(prepared_workspace):
+    workspace, _ = prepared_workspace
+    result = service.run_training(_config(mlflow=False))
+    assert result.summary["mlflow"] == {"status": "disabled"}
+    assert not (workspace / "mlflow.db").exists()
+    metrics = json.loads((result.run_dir / "metrics.json").read_text(encoding="utf-8"))
+    assert metrics["mlflow"] == {"status": "disabled"}
+
+
+def test_training_logs_experiment_to_mlflow(prepared_workspace, monkeypatch):
+    from mlflow.tracking import MlflowClient
+
+    workspace, _ = prepared_workspace
+    monkeypatch.delenv("MLFLOW_TRACKING_URI", raising=False)
+    result = service.run_training(_config(mlflow=True))
+
+    info = result.summary["mlflow"]
+    assert info["status"] == "tracked"
+    assert info["experiment"] == "braille-detection"
+    assert info["run_name"] == f"demo ({result.run_dir.name})"
+    assert info["tracking_uri"] == f"sqlite:///{(workspace / 'mlflow.db').as_posix()}"
+
+    client = MlflowClient(tracking_uri=info["tracking_uri"])
+    experiment = client.get_experiment_by_name("braille-detection")
+    assert experiment is not None
+    runs = client.search_runs([experiment.experiment_id])
+    assert len(runs) == 1
+    run = runs[0]
+    assert run.info.run_id == info["run_id"]
+    assert run.info.status == "FINISHED"
+    assert run.info.run_name == info["run_name"]
+    assert run.data.tags["odp.run_ref"] == result.run_ref
+    assert run.data.tags["odp.dataset"] == "dsbi"
+    assert run.data.tags["odp.config_name"] == "demo"
+    assert run.data.tags["odp.stage"] == "train"
+    assert run.data.tags["odp.test_split_used"] == "false"
+    assert run.data.params["name"] == "demo"
+    assert run.data.params["imgsz"] == "640"
+    assert "mlflow" not in run.data.params
+    assert run.data.params["augment.fliplr"] == "0.0"
+    assert run.data.metrics["metrics/mAP50"] == pytest.approx(0.60)
+    assert run.data.metrics["best/mAP50"] == pytest.approx(0.70)
+    assert run.data.metrics["val/mAP50"] == pytest.approx(0.66)
+    assert run.data.metrics["class/b01/ap50"] == pytest.approx(0.80)
+    artifacts = client.list_artifacts(run.info.run_id)
+    artifact_names = {item.path for item in artifacts}
+    assert {"metrics.json", "config.yaml", "yolo", "val"} <= artifact_names
+
+    metrics = json.loads((result.run_dir / "metrics.json").read_text(encoding="utf-8"))
+    assert metrics["mlflow"]["run_id"] == info["run_id"]
+    assert metrics["mlflow"]["status"] == "tracked"
+    record = json.loads((result.run_dir / "run.json").read_text(encoding="utf-8"))
+    assert record["summary"]["mlflow"]["run_id"] == info["run_id"]
+    assert (workspace / "mlruns").is_dir()
+
+
+def test_tracking_initialization_failure_does_not_fail_training(prepared_workspace, monkeypatch):
+    workspace, _ = prepared_workspace
+
+    def raise_error(*args, **kwargs):
+        raise RuntimeError("MLflow 服务不可用")
+
+    monkeypatch.setattr(service, "open_tracking", raise_error)
+    result = service.run_training(_config(mlflow=True))
+    assert result.summary["mlflow"]["status"] == "failed"
+    assert "MLflow 服务不可用" in result.summary["mlflow"]["error"]
+    record = json.loads((result.run_dir / "run.json").read_text(encoding="utf-8"))
+    assert record["status"] == "succeeded"
+    metrics = json.loads((result.run_dir / "metrics.json").read_text(encoding="utf-8"))
+    assert metrics["mlflow"]["status"] == "failed"
+    assert not (workspace / "mlflow.db").exists()

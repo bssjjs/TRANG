@@ -40,6 +40,7 @@ def test_defaults_are_safe_for_braille():
     assert cfg.nbs == 64
     assert cfg.lr0 is None
     assert cfg.verbose is False
+    assert cfg.mlflow is True
     # 默认增强里方向敏感的项目都必须关闭
     assert cfg.augment["fliplr"] == 0.0
     assert cfg.augment["flipud"] == 0.0
@@ -66,6 +67,17 @@ def test_nbs_and_lr0_can_be_overridden():
     cfg = _parse(nbs=8, lr0=0.001)
     assert cfg.nbs == 8
     assert cfg.lr0 == 0.001
+
+
+def test_mlflow_can_be_disabled():
+    cfg = _parse(mlflow=False)
+    assert cfg.mlflow is False
+
+
+@pytest.mark.parametrize("value", ["yes", 1, None])
+def test_invalid_mlflow_value_is_rejected(value):
+    with pytest.raises(ConfigError, match="mlflow"):
+        _parse(mlflow=value)
 
 
 def test_lr0_null_means_framework_default():

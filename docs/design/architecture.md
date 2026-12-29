@@ -75,6 +75,15 @@
 - **前端**：`apps/web/`，Vue 3 + TypeScript + Vite；响应式布局，手机优先拍照/相册，电脑优先上传/键盘操作；所有接口经统一 client 调用。页面规划：登录、首页/拍照上传、识别详情与校对、作业/批改、教材库、统计、模型信息、管理员用户管理。
 - **启动**：在 `odp` 下增加统一启动子命令（如 `odp serve`）或启动脚本，同时托管前端构建产物；具体命令在阶段 5/6 定稿并写入 README。
 
+### 3.4 实验追踪（MLflow）
+
+- **写入点**：训练入口 `odplatform.train.service.run_training` 在 `start_run` 内调用 `odplatform.train.tracking.open_tracking`；追踪器只读训练产物并写 MLflow，不参与训练/验证计算，也不修改 Ultralytics 的结果。
+- **记录内容**：实验名固定 `braille-detection`；run 名 `<配置名> (<ODP运行编号>)`；参数为扁平化训练配置（`augment.*` 展开、`model_path` 绝对路径）；逐轮指标来自 `yolo/results.csv`（按 epoch 步进，键名清洗为 MLflow 合法形式）；最终指标来自 `metrics.json`（`best/*`、`val/*`、`class/bNN/*`、`summary/*`）；artifacts 为 `metrics.json`、`config.yaml`、`yolo/results.csv`、曲线图与 `best.pt`。
+- **存储**：默认写工作区 `mlflow.db`（SQLite）与 `mlruns/`；实验 artifact location 显式设为 `mlruns/` 的 `file://` URI，避免落到默认 `mlflow-artifacts:/` 导致本地不可见。若设置 `MLFLOW_TRACKING_URI`，优先写入该服务（如 `http://127.0.0.1:5000`）。
+- **与 `runs/` 的关系**：`runs/<数据集>/train/<运行编号>/` 仍是可复现的主记录；MLflow run 用 tags `odp.run_ref`、`odp.run_dir` 指回运行目录，`metrics.json.mlflow` 与 `run.json.summary.mlflow` 回写 `run_id`、实验名、tracking URI 等，形成双向引用。
+- **失败策略**：MLflow 初始化、逐轮/最终指标或 artifact 写入异常只写 warning，并在 `mlflow` 摘要中记 `status=failed` + 错误；训练结果与退出状态不受影响。关闭追踪时摘要为 `{"status": "disabled"}`。训练本身失败时，已创建的 MLflow run 标为 `FAILED`、打 `odp.error` 标签并保留已记录的逐轮指标。
+- **历史数据**：阶段 2 此前的 7 次训练已回填到 MLflow，失败 run 也保留为 `FAILED`；对照表与验证见 [progress.md](../progress.md) 2.6 节。
+
 ## 4. 阶段安排
 
 | 阶段 | 目标 | 主要验收 |

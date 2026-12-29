@@ -24,6 +24,7 @@ from odplatform.common.run import Run, start_run
 from odplatform.data.core.config import load_dataset_config
 from odplatform.train.config import TrainConfig
 from odplatform.train.errors import TrainError
+from odplatform.train.tracking import TrackingSession, open_tracking
 
 logger = logging.getLogger(__name__)
 
@@ -96,7 +97,23 @@ def run_training(cfg: TrainConfig) -> TrainResult:
             cfg.max_det,
             cfg.device,
         )
-        summary = _train_and_validate(cfg, run=run, model_path=model_path, data_yaml=data_yaml)
+        try:
+            tracker = open_tracking(cfg, run_ref=run.ref, run_dir=run.dir, model_path=model_path)
+        except Exception as exc:  # 追踪是辅助能力，任何初始化问题都不应影响训练
+            logger.warning("MLflow 实验追踪初始化失败，训练继续：%s", exc)
+            tracker = TrackingSession(
+                info={
+                    "status": "failed",
+                    "error": f"初始化追踪：{type(exc).__name__}: {exc}"[:500],
+                }
+            )
+        try:
+            summary = _train_and_validate(
+                cfg, run=run, model_path=model_path, data_yaml=data_yaml, tracker=tracker
+            )
+        except BaseException as exc:
+            run.summary["mlflow"] = tracker.fail(exc)
+            raise
         run.summary.update(summary)
 
     return TrainResult(
@@ -127,7 +144,12 @@ def _sha256(path: Path) -> str:
 
 
 def _train_and_validate(
-    cfg: TrainConfig, *, run: Run, model_path: Path, data_yaml: Path
+    cfg: TrainConfig,
+    *,
+    run: Run,
+    model_path: Path,
+    data_yaml: Path,
+    tracker: TrackingSession,
 ) -> dict[str, Any]:
     """训练、读取 results.csv、用 best.pt 在验证集复验，写 metrics.json 并返回摘要。"""
     torch = _import_torch()
@@ -196,6 +218,7 @@ def _train_and_validate(
             f"训练没有产出可用的 results.csv：{results_path}",
             hint="请查看 run.log 与 yolo 目录；Ultralytics 版本变化时指标列名可能不同",
         )
+    tracker.log_epochs(rows)
     last_row = max(rows, key=lambda row: _epoch(row))
     best_row = max(rows, key=_fitness)
     best_epoch = _epoch(best_row)
@@ -281,7 +304,13 @@ def _train_and_validate(
         "environment": environment,
         "artifacts": artifacts,
     }
+    initial_tracking = dict(tracker.info)
+    metrics["mlflow"] = initial_tracking
     write_json(run.path("metrics.json"), metrics)
+    tracking_info = tracker.finish(metrics=metrics, artifacts=artifacts, run_dir=run.dir)
+    if tracking_info != initial_tracking:
+        metrics["mlflow"] = tracking_info
+        write_json(run.path("metrics.json"), metrics)
     logger.info("指标已写入：%s", run.dir / "metrics.json")
 
     return {
@@ -304,6 +333,7 @@ def _train_and_validate(
         "artifacts": artifacts,
         "metrics_file": "metrics.json",
         "best_weights": "yolo/weights/best.pt",
+        "mlflow": tracking_info,
     }
 
 

@@ -34,3 +34,12 @@ def run_cmd(name: str) -> None:
     click.echo(f"最佳权重：{result.best_weights}")
     click.echo(f"指标与产物清单：{result.run_dir / 'metrics.json'}")
     click.echo(f"完整日志：{result.run_dir / 'run.log'}")
+    tracking = summary.get("mlflow") or {}
+    if tracking.get("status") == "tracked":
+        click.echo(
+            f"MLflow 实验：{tracking.get('experiment')} / {tracking.get('run_name')} "
+            f"({tracking.get('run_id')})"
+        )
+        click.echo(f"MLflow 追踪地址：{tracking.get('tracking_uri')}")
+    elif tracking.get("status") == "failed":
+        click.echo(f"MLflow 追踪未成功（训练结果不受影响）：{tracking.get('error', '未知错误')}")

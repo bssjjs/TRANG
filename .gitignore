@@ -32,3 +32,8 @@ Thumbs.db
 /data/raw/
 /data/processed/
 
+# MLflow 本地实验追踪（mlflow.db 为 SQLite 后端库，mlruns/mlartifacts 为产物目录）
+/mlflow.db
+/mlflow.db-*
+/mlruns/
+/mlartifacts/

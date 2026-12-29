@@ -39,6 +39,7 @@ TOP_KEYS = frozenset(
         "nbs",
         "lr0",
         "verbose",
+        "mlflow",
         "augment",
     }
 )
@@ -90,6 +91,8 @@ class TrainConfig:
             调小（例如与 batch 相同），否则训练步数会被严重压缩。
         lr0: 初始学习率；``None`` 表示沿用 Ultralytics 的默认值或自动选择。
         verbose: 是否让 Ultralytics 打印逐轮日志；训练详情始终写入运行日志。
+        mlflow: 是否把本次训练记录到 MLflow（默认 True）；初始化或记录失败不会让
+            训练失败，只在运行摘要里记 ``mlflow.status = "failed"``。
         augment: 合并默认值后的增强参数。
     """
 
@@ -109,6 +112,7 @@ class TrainConfig:
     nbs: int = 64
     lr0: float | None = None
     verbose: bool = False
+    mlflow: bool = True
     augment: dict[str, Any] = field(default_factory=dict)
 
     def as_dict(self) -> dict[str, Any]:
@@ -204,6 +208,7 @@ def parse_train_config(data: Any, *, name: str, where: str) -> TrainConfig:
     nbs = _positive_int(data, "nbs", where, default=64)
     lr0 = _optional_positive_float(data, "lr0", where)
     verbose = _bool_or_default(data, "verbose", where, False)
+    mlflow = _bool_or_default(data, "mlflow", where, True)
     device = _device(data, where)
     cache = _cache(data, where)
     augment = _augment(data, where, epochs)
@@ -225,6 +230,7 @@ def parse_train_config(data: Any, *, name: str, where: str) -> TrainConfig:
         nbs=nbs,
         lr0=lr0,
         verbose=verbose,
+        mlflow=mlflow,
         augment=augment,
     )
 

@@ -8,7 +8,7 @@
 | --- | --- | --- |
 | 0 备份、清理、文档骨架、环境基线 | 已完成 | 迁移、备份、新文档、CUDA/依赖、YOLO 权重、Web 构建、基线测试与首提交均已完成 |
 | 1 数据接入、划分与质检 | 已完成 | D2 COCO、DSBI/Angelina 读取与 YOLO 转换、D3 划分、D4 质检均已完成；两份真实数据质检 0 错误 |
-| 2 YOLO 训练与对比 | 进行中（第 1–2 步已完成） | YOLO11n 在 DSBI 上完成 640 基线与分辨率/增强/学习率/轮数对照，当前选定 1024、关闭马赛克、AdamW lr0=1e-3、300 轮的方案（验证集 mAP50 0.455）；YOLO26n 对比、测试集评估、模型归档/导出待后续步骤 |
+| 2 YOLO 训练与对比 | 进行中（第 1–2 步已完成） | YOLO11n 在 DSBI 上完成 640 基线与分辨率/增强/学习率/轮数对照，当前选定 1024、关闭马赛克、AdamW lr0=1e-3、300 轮的方案（验证集 mAP50 0.455）；MLflow 实验追踪已接入并回填 7 次训练（2.6）；YOLO26n 对比、测试集评估、模型归档/导出待后续步骤 |
 | 3 D5–D8 平台链路 | 未开始 | 训练归档、评估阈值、导出、推理 |
 | 4 后端/数据库/权限/中文 | 未开始 | FastAPI、SQLite、RBAC、预处理/解码/中文/教材 |
 | 5 响应式 Web 八项功能 | 未开始 | 手机 + 电脑浏览器 |
@@ -278,4 +278,34 @@ uv run odp data split angelina   → runs/angelina/data/20261229-113451-8411/
 - 本轮检查：`uv run --no-sync ruff format`、`uv run --no-sync ruff check` 通过；`tests/train` 44 passed；全量 `uv run --no-sync pytest -q` 为 **524 passed、3 skipped**（3 个为 Windows 符号链接权限跳过）；全量测试不占 GPU、不碰真实工作区。
 - 已知限制：仅 12 张验证图，指标有采样波动；300 轮 best=294，继续训练仍有小幅提升空间；640 首次运行失败记录 `20261229-142521-8648` 保留在 `runs/`（只作失败排查，不计入对比）；测试集未动。
 - 下一步（阶段 2 后续，待用户指定）：YOLO26n 与当前方案按相同验证口径对比；Angelina 辅助数据对照；选优后只在独立测试集评估一次；模型归档/别名、置信度阈值选择、ONNX 导出与模型信息页数据。
-- **用户要求（2026-12-29）：后续实验追踪使用 MLflow，不能忘记。** 接入时要求：每次训练/对比实验记录参数（配置快照或关键超参）、逐轮与最终指标/曲线、产物/模型路径或 artifact，并与本项目 `runs/<数据集>/train/<运行编号>/` 的记录互相引用；保留当前 `metrics.json`/`run.json` 可复现口径，模型卡与实验对比表引用对应 MLflow run。该接入在阶段 2 后续训练/对比或模型归档步骤实施，届时通过 `uv add` 声明 `mlflow` 依赖。
+- **用户要求（2026-12-29）：后续实验追踪使用 MLflow，不能忘记。** 接入时要求：每次训练/对比实验记录参数（配置快照或关键超参）、逐轮与最终指标/曲线、产物/模型路径或 artifact，并与本项目 `runs/<数据集>/train/<运行编号>/` 的记录互相引用；保留当前 `metrics.json`/`run.json` 可复现口径，模型卡与实验对比表引用对应 MLflow run。**该接入已在 2.6 完成并回填历史运行。**
+
+### 2.6 MLflow 实验追踪接入与历史回填（2026-12-29）
+
+- 背景与决定：用户要求后续训练/对比实验使用 MLflow 做实验追踪。决定每次 `odp train run` **默认自动记录**（配置项 `mlflow: true/false` 可关闭），记录失败只降级不影响训练；训练产物仍以 `runs/` 为主记录，MLflow 与其通过 `odp.run_ref` 和 `run_id` 双向关联。
+- 依赖与锁定：`mlflow 3.19.0` 加入 `pyproject.toml`（`mlflow>=3.19.0`）与 `uv.lock`；锁文件解析 141 个包，原锁中的 `python-dateutil 4.0.0` 为满足 mlflow 约束降为 `2.9.0.post0`。`uv lock --check` 通过，`uv sync --locked --offline` 显示 141 包解析/121 包检查一致。`.gitignore` 新增忽略 `/mlflow.db`、`/mlflow.db-*`、`/mlruns/`、`/mlartifacts/`。
+- 实现：新增 `src/odplatform/train/tracking.py`；`config.py` 新增 `mlflow: bool = True`；`service.py` 在训练流程中打开/推进/结束追踪，并把追踪摘要回写到 `metrics.json` 与 `run.json`；`train_cmd.py` 训练结束打印实验名、run_id 与 tracking URI。
+- 记录口径：
+  - 实验名固定 `braille-detection`；run 名 `<配置名> (<ODP运行编号>)`；tags 含 `odp.run_ref`、`odp.run_dir`、`odp.stage=train`、`odp.config_name`、`odp.dataset`、`odp.model`、`odp.model_path`、`odp.test_split_used=false`。
+  - params：扁平化的训练配置（`augment.*` 展开、`model_path` 绝对路径；不记录 `mlflow` 开关本身）。
+  - 逐轮指标：读取 `yolo/results.csv`，把列名清洗为 MLflow 合法 key（如 `train/box_loss`、`metrics/mAP50`、`val/box_loss`），按 epoch 作为 step 写入。
+  - 最终指标：`best/*`（最佳轮）、`val/*`（最佳权重复验）、`class/bNN/{precision,recall,f1,ap50,ap50_95}`（63 类）与 `summary/*`（轮数、best_epoch、显存、耗时）。
+  - artifacts：`metrics.json`、`config.yaml`、`yolo/results.csv`、全部训练/验证曲线图（保留 `yolo/`、`val/` 目录结构）与 `best.pt`；不上传 `last.pt`。
+  - 互引：`metrics.json.mlflow` 与 `run.json.summary.mlflow` 写入 `status`、`experiment`、`run_id`、`run_name`、`tracking_uri`、`artifact_location`（失败时还有 `error`）；关闭追踪时写 `{"status": "disabled"}`。
+- 存储与降级：默认使用工作区根目录的 `mlflow.db`（SQLite）与 `mlruns/`（显式 `file:///D:/TRANG/ODPlatform/mlruns` 作为实验 artifact location）；如设置环境变量 `MLFLOW_TRACKING_URI`（如 `http://127.0.0.1:5000`）则优先写入该服务。MLflow 初始化、逐轮或最终记录失败时只写 warning，`mlflow.status` 记 `failed` 并保留错误摘要，训练与 `metrics.json`/`run.json` 主记录仍成功。
+- 本地服务与查看：从工作区根目录运行 `uv run mlflow server --host 127.0.0.1 --port 5000 --backend-store-uri sqlite:///mlflow.db`，浏览器打开 `http://127.0.0.1:5000/`，选择实验 `braille-detection`。本轮服务已在运行，`/health` 返回 `OK`，`/` 返回 200。
+- 历史运行回填：一次性脚本 `D:\TRANG\_备份\backfill_mlflow.py`（保留在备份目录，不属于仓库）把此前全部 7 次训练按原起止时间、配置、逐轮指标、最终/逐类指标与关键产物回填；并同步更新 `runs/` 下对应 `metrics.json`、`run.json` 的 `mlflow` 段，MLflow 中也上传了更新后的这两个文件。失败运行按 `FAILED` 回填，保留 `odp.error` 标签、32 轮逐轮指标、曲线与 `best.pt`，不计入对比。
+
+| ODP 运行目录（`runs/dsbi/train/`） | MLflow run_id | 状态 | best/mAP50 |
+| --- | --- | --- | ---: |
+| `20261229-142521-8648`（失败基线） | `6573f92b037a468b91181586c43f146e` | FAILED | — |
+| `20261229-142720-d75c` | `1fb6a393f2f34065a2ecfc5a3e64b9bd` | FINISHED | 0.000047 |
+| `20261229-142958-b8e3` | `2290ca3307b343378e22de4b078898f8` | FINISHED | 0.10961 |
+| `20261229-143549-d312` | `e7b11040de8b4a03971e8705e4ec9c25` | FINISHED | 0.16308 |
+| `20261229-144117-2f3a` | `825d399c6e5a48bfbab734d6c58907f3` | FINISHED | 0.38813 |
+| `20261229-144742-cee4` | `47f1ee2b547f43d7b7834737f84a04ad` | FINISHED | 0.38659 |
+| **`20261229-145440-8bca`（当前选定）** | `827bb163769541d0810a5eca4e3f37eb` | FINISHED | **0.45533** |
+
+- 回填验证（通过 `MlflowClient("http://127.0.0.1:5000")` 走 HTTP 服务核对，而非只查本地 SQLite）：实验 `braille-detection` 共 7 个 run（6 FINISHED + 1 FAILED）；最佳 run 标签/参数齐全（`odp.backfilled=true`、`odp.test_split_used=false`、`augment.mosaic=0.0`、`lr0=0.001` 等），最终指标 344 个（含 `best/mAP50=0.45533`、`val/mAP50=0.45467`、`class/b01/ap50=0.33556`、`summary/epochs_completed=300`），`metrics/mAP50` 历史 300 个点；通过服务下载 `metrics.json`、`run.json`、`yolo/results.csv`、`yolo/weights/best.pt` 成功，`best.pt` 5,620,058 字节，且 `metrics.json`/`run.json` 中的 `run_id` 与 MLflow run 一致。失败 run 的 `odp.error` 标签为 `训练失败：ValueError: The truth value of an array with more than one element is ambiguous. Use a.any() or a.all()`。
+- 测试与检查：`tests/train` 51 passed；全量 `uv run --no-sync ruff format --check`（123 files already formatted）、`uv run --no-sync ruff check` 通过；`uv run --no-sync pytest -q` → **531 passed、3 skipped**（跳过的 3 个为 Windows 创建符号链接权限不足，与本次无关）。新增测试覆盖：`mlflow` 默认开启/显式关闭/非法值、关闭时不生成本地追踪文件、使用真实临时 SQLite MLflow 写入实验/run/tags/params/最佳与逐类指标/artifacts 且 `metrics.json`/`run.json` 互引、初始化失败时训练仍成功并记录 failed。
+- 已知限制：本地 `mlflow.db` 与 `mlruns/` 是运行数据、不入库；MLflow 服务由后台进程提供，不是 ODP 托管，重启电脑后需手动按上面的命令启动；当前 MLflow 版本 3.19.0，若后续用 `uv add` 更换追踪依赖需保持 `uv.lock` 同步。

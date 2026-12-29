@@ -30,6 +30,7 @@
 - **后端**：FastAPI + SQLite（后续阶段实现），密码哈希、会话与角色权限控制。
 - **前端**：Vue 3 + TypeScript + Vite 的响应式 Web（后续阶段实现，位于 `apps/web/`），手机和电脑共用。
 - **平台底座**：在 ODPlatform 的 `common`、`reset`、`data` 等已有代码和工程规则上扩展，保留自动化测试与架构约束。
+- **实验追踪**：MLflow（实验 `braille-detection`）；训练默认自动记录参数、逐轮/最终/逐类指标、曲线和最佳权重，并与 `runs/` 运行记录互相引用。
 
 ## 当前可执行命令
 
@@ -54,6 +55,10 @@ uv run odp data check angelina
 # 阶段 2：按配置训练 YOLO11n（DSBI；当前选定方案，约 11 分钟 / 4.3 GB 显存）
 uv run odp train run stage2-yolo11n-1024-b8-nomosaic-lr001-e300
 
+# 查看 MLflow 实验（若服务尚未启动；从工作区根目录执行）
+uv run mlflow server --host 127.0.0.1 --port 5000 --backend-store-uri sqlite:///mlflow.db
+# 浏览器打开 http://127.0.0.1:5000/ ，实验名 braille-detection
+
 # 代码检查与测试
 uv run ruff format --check
 uv run ruff check
@@ -63,6 +68,8 @@ uv run pytest
 `data split` 读取配置里的 `split` 字段（当前两份数据都用 `method: preset`：DSBI 按官方 26/88 页清单、训练页内按书/页留 6 页验证；Angelina 按各组 `train.txt/val.txt/test.txt`），产出 `data/processed/<数据集>/split.json` 与 `data/processed/<数据集>/yolo/`（含 `images/{train,val,test}`、`labels/{train,val,test}`、`data.yaml`、`classes.txt`）。`data check` 只读检查图像、标签、类别统计、泄漏风险与 YOLO 目录一致性，报告写入 `runs/<数据集>/data/<运行编号>/report.md`（另有 `report.json`、样张叠加图和拼接图）；有错误时退出码非 0，不改数据。
 
 `train run` 读取 `configs/train/<配置名>.yaml`，调用 Ultralytics 训练（默认 YOLO11n + DSBI 40 train / 12 val），只用验证集复验最佳权重；产物在 `runs/dsbi/train/<运行编号>/`，含 `metrics.json`（每轮指标、最佳轮次、整体与 63 类逐类 P/R/F1/AP、显存峰值、环境、产物清单）、`yolo/weights/best.pt`、训练曲线、混淆矩阵与 `val/` 复验输出。详细实验对比与限制见 [docs/progress.md](docs/progress.md) 阶段 2 章节。
+
+`train run` 默认启用 MLflow 实验追踪（训练配置里 `mlflow: false` 可关闭）：实验名 `braille-detection`，run 名 `<配置名> (<ODP运行编号>)`，tags 里的 `odp.run_ref` 指向对应 `runs/` 目录；记录参数、逐轮指标（按 epoch 步进）、最佳/验证/63 类逐类指标，以及 `metrics.json`、`config.yaml`、`yolo/results.csv`、训练/验证曲线和 `best.pt`。默认把数据写到工作区根目录的 `mlflow.db`（SQLite）与 `mlruns/`；设置环境变量 `MLFLOW_TRACKING_URI=http://127.0.0.1:5000` 时直接写入该服务。`metrics.json` 与 `run.json` 的 `mlflow` 段会回写 `run_id` 等摘要；MLflow 不可用或写入失败只降级记录警告，不影响训练结果。历史 7 次训练已回填，回填的 run_id 对照和验证记录见 [docs/progress.md](docs/progress.md) 的 2.6 节。
 
 Web 前端已有可构建的骨架（`apps/web/`，后续阶段再补业务页面）；后端服务、评估/导出/推理命令将在后续阶段逐步加入。当前阶段不要按旧版 ODPlatform 教程的目录结构或命令查找功能。
 
@@ -83,6 +90,7 @@ ODPlatform/
 ├─ configs/              # 数据集配置（dsbi.yaml、angelina.yaml，含 split 规则）与训练配置 configs/train/
 ├─ data/                 # 原始与处理后的数据（不提交）；processed/<数据集>/yolo/ 可直接用于训练
 ├─ runs/                 # 数据处理、训练、评估、推理的运行产物（不提交）
+├─ mlflow.db、mlruns/    # MLflow 本地追踪存储（SQLite + artifacts，不提交）
 └─ apps/web/             # 响应式前端（后续阶段）
 ```
 
