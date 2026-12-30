@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted, reactive, ref } from 'vue'
+import { computed, onBeforeUnmount, onMounted, reactive, ref } from 'vue'
 import { api, errorHint, errorMessage } from '../api'
 import { gradeTone, gradingStatusLabel, gradingStatusTone } from '../labels'
 import { navigate } from '../router'
@@ -177,7 +177,9 @@ const STUDENT_COLUMNS: StudentColumn[] = [
   { key: 'student_errors', label: '学生错点', numeric: true },
 ]
 
-const STUDENT_OPTION_LIMIT = 500
+// 学生接口单页最多返回 500 条；循环分页取全量，并设置页数上限避免异常数据导致死循环。
+const STUDENT_PAGE_LIMIT = 500
+const STUDENT_MAX_PAGES = 40
 
 /* ------------------------------ 筛选条件 ------------------------------ */
 
@@ -201,6 +203,7 @@ const students = ref<Student[]>([])
 const studentsTotal = ref(0)
 const studentsLoading = ref(false)
 const studentsError = ref('')
+let studentsSeq = 0
 
 const classOptions = computed<string[]>(() => {
   const names = new Set<string>()
@@ -437,17 +440,36 @@ async function loadStatistics(): Promise<void> {
 }
 
 async function loadStudents(): Promise<void> {
+  const seq = ++studentsSeq
   studentsLoading.value = true
   studentsError.value = ''
   try {
-    const data = await api.get<Page<Student>>(`/students?limit=${STUDENT_OPTION_LIMIT}&offset=0`)
-    students.value = Array.isArray(data.items) ? data.items : []
-    studentsTotal.value = typeof data.total === 'number' ? data.total : students.value.length
+    const collected: Student[] = []
+    let total = 0
+    let offset = 0
+    for (let page = 0; page < STUDENT_MAX_PAGES; page += 1) {
+      const data = await api.get<Page<Student>>(
+        `/students?limit=${STUDENT_PAGE_LIMIT}&offset=${offset}`,
+      )
+      if (seq !== studentsSeq) return
+      const items = Array.isArray(data.items) ? data.items : []
+      total =
+        typeof data.total === 'number' && Number.isFinite(data.total)
+          ? data.total
+          : collected.length + items.length
+      collected.push(...items)
+      offset += items.length
+      if (items.length === 0 || collected.length >= total) break
+    }
+    if (seq !== studentsSeq) return
+    students.value = collected
+    studentsTotal.value = Math.max(total, collected.length)
   } catch (error) {
+    if (seq !== studentsSeq) return
     const hint = errorHint(error)
     studentsError.value = `${errorMessage(error)}${hint ? `：${hint}` : ''}`
   } finally {
-    studentsLoading.value = false
+    if (seq === studentsSeq) studentsLoading.value = false
   }
 }
 
@@ -465,6 +487,11 @@ async function refreshAll(): Promise<void> {
 
 onMounted(() => {
   void refreshAll()
+})
+
+onBeforeUnmount(() => {
+  studentsSeq += 1
+  loadSeq += 1
 })
 
 /* ------------------------------ 总览与错点 ------------------------------ */
@@ -830,7 +857,7 @@ function openAssignment(id: number): void {
       </p>
       <p v-if="!studentsError && studentsTotal > students.length" class="filter-hint">
         <AppIcon name="info" :size="14" />
-        仅显示前 {{ students.length }} 名学生（共 {{ studentsTotal }} 人），更多学生可按班级筛选查看。
+        当前仅加载前 {{ students.length }} 名学生（共 {{ studentsTotal }} 人），其余学生请到学生管理查看；班级列表可能不完整。
       </p>
 
       <div class="filter-actions">

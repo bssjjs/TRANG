@@ -68,7 +68,12 @@ function formatError(error: unknown): string {
 }
 
 function textbookSource(book: Textbook): string {
-  return book.source?.trim() || (book.is_builtin ? '内置示例课文' : '管理员自编')
+  return book.source?.trim() || '来源未记录'
+}
+
+function textbookSourceLabel(book: Textbook): string {
+  const source = book.source?.trim()
+  return source ? `来源：${source}` : '来源未记录'
 }
 
 /* ------------------------------------------------------------------ */
@@ -1092,7 +1097,7 @@ onBeforeUnmount(() => {
                 <div class="book-meta">
                   <span class="book-source" :title="textbookSource(book)">
                     <AppIcon name="bookOpen" :size="13" />
-                    <span class="book-source-text">来源：{{ textbookSource(book) }}</span>
+                    <span class="book-source-text">{{ textbookSourceLabel(book) }}</span>
                   </span>
                   <span><AppIcon name="clock" :size="13" /> 更新于 {{ formatDateTime(book.updated_at || book.created_at) }}</span>
                 </div>
@@ -1573,7 +1578,7 @@ onBeforeUnmount(() => {
             :disabled="formSaving"
           />
           <div class="field-foot">
-            <small>注明资料出处，不整本复制受版权保护的教材；留空时内置教材显示“内置示例课文”，自编教材显示“管理员自编”。</small>
+            <small>注明资料出处，不整本复制受版权保护的教材；留空时来源统一显示“来源未记录”。</small>
             <small class="field-counter">{{ form.source.length }} / {{ SOURCE_MAX }}</small>
           </div>
         </label>

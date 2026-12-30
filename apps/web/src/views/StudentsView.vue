@@ -28,6 +28,8 @@ const offset = ref(0)
 const filters = reactive({
   q: '',
   class_name: '',
+  created_from: '',
+  created_to: '',
 })
 const classOptions = ref<string[]>([])
 
@@ -48,7 +50,9 @@ const deleting = ref(false)
 
 const totalPages = computed(() => Math.max(1, Math.ceil(total.value / PAGE_SIZE)))
 const currentPage = computed(() => Math.floor(offset.value / PAGE_SIZE) + 1)
-const hasActiveFilters = computed(() => Boolean(filters.q.trim() || filters.class_name))
+const hasActiveFilters = computed(() =>
+  Boolean(filters.q.trim() || filters.class_name || filters.created_from || filters.created_to),
+)
 const isEditing = computed(() => editingId.value !== null)
 const loadErrorDescription = computed(() =>
   loadErrorHint.value ? `${loadError.value}（${loadErrorHint.value}）` : loadError.value,
@@ -77,6 +81,8 @@ function buildQuery(): string {
   const keyword = filters.q.trim()
   if (keyword) params.set('q', keyword)
   if (filters.class_name) params.set('class_name', filters.class_name)
+  if (filters.created_from) params.set('created_from', filters.created_from)
+  if (filters.created_to) params.set('created_to', filters.created_to)
   return params.toString()
 }
 
@@ -161,6 +167,8 @@ function applyFilters(): void {
 function clearFilters(): void {
   filters.q = ''
   filters.class_name = ''
+  filters.created_from = ''
+  filters.created_to = ''
   offset.value = 0
   void loadStudents()
 }
@@ -221,11 +229,24 @@ function validateForm(): string {
 
 function matchesCurrentFilters(student: Student): boolean {
   if (filters.class_name && student.class_name !== filters.class_name) return false
+  if (filters.created_from || filters.created_to) {
+    const createdKey = localDateKey(student.created_at || new Date().toISOString())
+    if (filters.created_from && createdKey < filters.created_from) return false
+    if (filters.created_to && createdKey > filters.created_to) return false
+  }
   const keyword = filters.q.trim().toLowerCase()
   if (!keyword) return true
   return [student.name, student.student_no, student.class_name, student.note || ''].some((value) =>
     value.toLowerCase().includes(keyword),
   )
+}
+
+function localDateKey(value: string): string {
+  const date = new Date(value)
+  if (Number.isNaN(date.getTime())) return ''
+  const month = String(date.getMonth() + 1).padStart(2, '0')
+  const day = String(date.getDate()).padStart(2, '0')
+  return `${date.getFullYear()}-${month}-${day}`
 }
 
 async function submitForm(): Promise<void> {
@@ -251,6 +272,8 @@ async function submitForm(): Promise<void> {
       if (hasActiveFilters.value && !matchesCurrentFilters(created)) {
         filters.q = ''
         filters.class_name = ''
+        filters.created_from = ''
+        filters.created_to = ''
         offset.value = 0
         toast('学生已添加，已清除筛选以便查看', 'success')
       } else {
@@ -367,6 +390,26 @@ onMounted(() => {
           <option value="">全部班级</option>
           <option v-for="name in classOptions" :key="name" :value="name">{{ name }}</option>
         </select>
+      </label>
+      <label class="filter-date">
+        <span>建档开始</span>
+        <input
+          v-model="filters.created_from"
+          type="date"
+          :max="filters.created_to || undefined"
+          aria-label="建档开始日期"
+          @change="applyFilters"
+        />
+      </label>
+      <label class="filter-date">
+        <span>建档结束</span>
+        <input
+          v-model="filters.created_to"
+          type="date"
+          :min="filters.created_from || undefined"
+          aria-label="建档结束日期"
+          @change="applyFilters"
+        />
       </label>
       <button v-if="hasActiveFilters" class="btn btn-sm btn-ghost clear-btn" type="button" @click="clearFilters">
         <AppIcon name="close" :size="14" />
@@ -668,6 +711,38 @@ onMounted(() => {
   min-width: 150px;
 }
 
+.filter-date {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 150px;
+}
+
+.filter-date > span {
+  color: var(--muted);
+  font-size: 11px;
+  letter-spacing: 0.02em;
+  padding-left: 2px;
+}
+
+.filter-date input {
+  height: 42px;
+  max-width: 100%;
+  padding: 0 14px;
+  border: 1px solid var(--line-strong);
+  border-radius: 999px;
+  background: var(--surface);
+  font-family: inherit;
+  font-size: 13px;
+  color: var(--ink-2);
+}
+
+.filter-date input:focus {
+  outline: none;
+  border-color: var(--green);
+  box-shadow: 0 0 0 3px rgba(27, 77, 61, 0.1);
+}
+
 .clear-btn {
   color: var(--muted);
 }
@@ -887,6 +962,10 @@ onMounted(() => {
   }
 
   .filter-select {
+    flex: 1 1 140px;
+  }
+
+  .filter-date {
     flex: 1 1 140px;
   }
 

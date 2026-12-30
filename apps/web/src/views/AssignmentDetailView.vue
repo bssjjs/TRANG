@@ -18,10 +18,10 @@ import {
   reviewStatusTone,
   type MediaKind,
 } from '../labels'
-import { navigate, recognitionPath } from '../router'
+import { navigate, onBeforeRouteLeave, recognitionPath } from '../router'
 import type { GradingStatus, Page } from '../types'
 import { toast } from '../ui'
-import { formatBytes, formatDate, formatDateTime } from '../util'
+import { formatBytes, formatDate, formatDateTime, formatScore } from '../util'
 
 /* ------------------------------------------------------------------ */
 /* 本地类型：与后端 assignments.py / recognition.py 的公开结构对齐       */
@@ -490,6 +490,27 @@ const gradingDirty = computed<boolean>(() => {
   )
 })
 
+const leaveConfirmOpen = ref(false)
+let leaveResolver: ((allowed: boolean) => void) | null = null
+
+function confirmLeave(): Promise<boolean> | boolean {
+  if (!gradingDirty.value) return true
+  return new Promise<boolean>((resolve) => {
+    leaveResolver = resolve
+    leaveConfirmOpen.value = true
+  })
+}
+
+function resolveLeave(allowed: boolean): void {
+  leaveConfirmOpen.value = false
+  const resolver = leaveResolver
+  leaveResolver = null
+  resolver?.(allowed)
+}
+
+// 批改区有未保存内容时，侧栏切换、页面内跳转及浏览器前进/后退都先弹确认。
+onBeforeRouteLeave(() => confirmLeave())
+
 const gradeOptions = computed<string[]>(() => {
   const list = [...grades.value]
   if (gradingForm.grade && !list.includes(gradingForm.grade)) list.unshift(gradingForm.grade)
@@ -558,7 +579,7 @@ async function saveGrading(): Promise<void> {
       gradingError.value = '分数必须在 0–100 之间。'
       return
     }
-    score = Math.round(parsed * 100) / 100
+    score = Number(formatScore(scoreText))
   }
 
   let status = normalizeStatus(gradingForm.grading_status)
@@ -939,6 +960,8 @@ async function confirmDelete(): Promise<void> {
   try {
     await api.delete(`/assignments/${encodeURIComponent(assignmentId.value)}`)
     deleteOpen.value = false
+    // 作业已删除，丢弃批改区未保存内容，避免离开时再被未保存确认拦住。
+    syncGradingForm()
     toast('作业已删除')
     navigate('/assignments')
   } catch (error) {
@@ -1304,21 +1327,13 @@ function onTabsKeydown(event: KeyboardEvent): void {
   })
 }
 
-function guardLeave(action: () => void): void {
-  if (gradingDirty.value) {
-    const ok = window.confirm('批改区有未保存的修改，离开后这些修改将丢失。确定离开吗？')
-    if (!ok) return
-  }
-  action()
-}
-
 function goBack(): void {
-  guardLeave(() => navigate('/assignments'))
+  navigate('/assignments')
 }
 
 function goRecognize(recognitionId: number | null | undefined): void {
   if (recognitionId == null) return
-  guardLeave(() => navigate(recognitionPath(recognitionId)))
+  navigate(recognitionPath(recognitionId))
 }
 
 function onBeforeUnload(event: BeforeUnloadEvent): void {
@@ -1502,7 +1517,7 @@ onBeforeUnmount(() => {
                 <span v-if="detail.grading.grade" class="badge" :class="`badge-${gradeTone(detail.grading.grade)}`">
                   {{ detail.grading.grade }}
                 </span>
-                <span v-if="detail.grading.score != null" class="badge badge-gray">得分 {{ detail.grading.score }}</span>
+                <span v-if="detail.grading.score != null" class="badge badge-gray">得分 {{ formatScore(detail.grading.score) }}</span>
               </div>
             </div>
             <div class="hero-meta">
@@ -2503,6 +2518,17 @@ onBeforeUnmount(() => {
         :busy="errorDeleting"
         @close="closeDeleteError"
         @confirm="confirmDeleteError"
+      />
+
+      <!-- 未保存批改离开确认 -->
+      <ConfirmModal
+        :open="leaveConfirmOpen"
+        title="未保存的批改"
+        message="批改区有未保存的修改，离开后这些修改将丢失。确定离开吗？"
+        confirm-text="放弃修改并离开"
+        tone="primary"
+        @close="resolveLeave(false)"
+        @confirm="resolveLeave(true)"
       />
     </template>
   </div>

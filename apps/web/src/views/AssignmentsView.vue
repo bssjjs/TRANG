@@ -16,7 +16,6 @@ import type {
   AssignmentSummary,
   Page,
   RecognitionDetail,
-  RecognitionListPayload,
   RecognitionSummary,
   Student,
 } from '../types'
@@ -33,6 +32,7 @@ import {
 
 const PAGE_SIZE = 12
 const STUDENT_OPTION_LIMIT = 500
+const RECOGNITION_PAGE_SIZE = 50
 
 const loading = ref(false)
 const loadError = ref('')
@@ -62,10 +62,17 @@ const createOpen = ref(false)
 const saving = ref(false)
 const formError = ref('')
 const prefill = ref<PickerItem | null>(null)
-const catalog = ref<PickerItem[]>([])
-const catalogLoading = ref(false)
+const recognitionCatalog = ref<PickerItem[]>([])
+const recognitionTotal = ref(0)
+const recognitionOffset = ref(0)
+const recognitionQuery = ref('')
+const recognitionsLoading = ref(false)
+const recognitionsError = ref('')
 const known = ref<Record<number, PickerItem>>({})
 const selectedIds = ref<number[]>([])
+let recognitionSeq = 0
+let recognitionRetryOffset = 0
+let recognitionRetryQuery = ''
 
 const form = reactive({
   title: '',
@@ -80,11 +87,9 @@ const deleting = ref(false)
 
 const totalPages = computed(() => Math.max(1, Math.ceil(total.value / PAGE_SIZE)))
 const currentPage = computed(() => Math.floor(offset.value / PAGE_SIZE) + 1)
-const compatibleCatalog = computed(() => {
-  if (form.student_id === '') return catalog.value
-  const sid = Number(form.student_id)
-  return catalog.value.filter((item) => item.student_id === null || item.student_id === undefined || item.student_id === sid)
-})
+const pickerStudentId = computed<number | null>(() =>
+  form.student_id === '' ? null : Number(form.student_id),
+)
 const hasActiveFilters = computed(() =>
   Boolean(
     filters.q.trim() ||
@@ -206,21 +211,98 @@ function goPage(delta: number): void {
   void loadAssignments()
 }
 
-async function fetchCatalog(): Promise<void> {
-  catalogLoading.value = true
+function buildRecognitionQuery(targetOffset: number, query: string): string {
+  const params = new URLSearchParams()
+  params.set('limit', String(RECOGNITION_PAGE_SIZE))
+  params.set('offset', String(targetOffset))
+  params.set('status', 'completed')
+  const trimmed = query.trim()
+  if (trimmed) params.set('q', trimmed)
+  return params.toString()
+}
+
+function mergeKnownItems(items: PickerItem[]): void {
+  if (!items.length) return
+  const nextKnown: Record<number, PickerItem> = { ...known.value }
+  for (const item of items) nextKnown[item.id] = item
+  known.value = nextKnown
+}
+
+function resetRecognitionCatalog(): void {
+  recognitionCatalog.value = []
+  recognitionTotal.value = 0
+  recognitionOffset.value = 0
+  recognitionQuery.value = ''
+  recognitionsError.value = ''
+  recognitionsLoading.value = false
+  recognitionRetryOffset = 0
+  recognitionRetryQuery = ''
+}
+
+async function loadRecognitionCatalog(targetOffset: number, query: string): Promise<void> {
+  const seq = ++recognitionSeq
+  const trimmed = query.trim()
+  recognitionRetryOffset = targetOffset
+  recognitionRetryQuery = query
+  recognitionsLoading.value = true
+  recognitionsError.value = ''
   try {
-    const result = await api.get<RecognitionListPayload>('/recognitions?limit=200&offset=0&status=completed')
-    catalog.value = result.items.map(toPickerItem)
+    const result = await api.get<Page<RecognitionSummary>>(
+      `/recognitions?${buildRecognitionQuery(targetOffset, query)}`,
+    )
+    if (seq !== recognitionSeq) return
+    let entries = Array.isArray(result?.items) ? result.items : []
+    let total = typeof result?.total === 'number' ? result.total : entries.length
+    let loadedOffset = targetOffset
+    if (total > 0 && loadedOffset >= total && entries.length === 0) {
+      // 记录减少导致当前页越界时回退到最后一页，避免停在空页。
+      const lastOffset = Math.max(0, Math.floor((total - 1) / RECOGNITION_PAGE_SIZE) * RECOGNITION_PAGE_SIZE)
+      if (lastOffset !== loadedOffset) {
+        recognitionRetryOffset = lastOffset
+        const fallback = await api.get<Page<RecognitionSummary>>(
+          `/recognitions?${buildRecognitionQuery(lastOffset, query)}`,
+        )
+        if (seq !== recognitionSeq) return
+        entries = Array.isArray(fallback?.items) ? fallback.items : []
+        total = typeof fallback?.total === 'number' ? fallback.total : total
+        loadedOffset = lastOffset
+      }
+    }
+    const mapped = entries.map(toPickerItem)
+    recognitionCatalog.value = mapped
+    recognitionTotal.value = total
+    recognitionOffset.value = loadedOffset
+    recognitionQuery.value = trimmed
+    mergeKnownItems(mapped)
   } catch (error) {
-    toast(errorMessage(error), 'error')
+    if (seq !== recognitionSeq) return
+    const hint = errorHint(error)
+    recognitionsError.value = hint ? `${errorMessage(error)}（${hint}）` : errorMessage(error)
   } finally {
-    catalogLoading.value = false
+    if (seq === recognitionSeq) recognitionsLoading.value = false
   }
+}
+
+function onRecognitionSearch(keyword: string): void {
+  recognitionQuery.value = keyword
+  recognitionOffset.value = 0
+  void loadRecognitionCatalog(0, keyword)
+}
+
+function onRecognitionPage(delta: number): void {
+  const next = recognitionOffset.value + delta * RECOGNITION_PAGE_SIZE
+  if (next < 0 || (recognitionTotal.value > 0 && next >= recognitionTotal.value)) return
+  void loadRecognitionCatalog(next, recognitionQuery.value)
+}
+
+function retryRecognitionCatalog(): void {
+  void loadRecognitionCatalog(recognitionRetryOffset, recognitionRetryQuery)
 }
 
 function resetForm(): void {
   prefill.value = null
   known.value = {}
+  resetRecognitionCatalog()
   form.title = ''
   form.student_id = ''
   form.assigned_date = todayString()
@@ -233,14 +315,17 @@ function resetForm(): void {
 async function openCreate(): Promise<void> {
   resetForm()
   createOpen.value = true
-  await Promise.all([loadStudents(), fetchCatalog()])
+  await Promise.all([loadStudents(), loadRecognitionCatalog(0, '')])
 }
 
 async function openCreateWithRecognition(recognitionId: number): Promise<void> {
   createOpen.value = true
   prefill.value = null
+  known.value = {}
+  selectedIds.value = []
   formError.value = ''
-  await Promise.all([loadStudents(), fetchCatalog()])
+  resetRecognitionCatalog()
+  await Promise.all([loadStudents(), loadRecognitionCatalog(0, '')])
   try {
     const detail = await api.get<RecognitionDetail>(`/recognitions/${recognitionId}`)
     if (detail.status !== 'completed') {
@@ -251,7 +336,7 @@ async function openCreateWithRecognition(recognitionId: number): Promise<void> {
     }
     const item = toPickerItem(detail)
     prefill.value = item
-    known.value = { [item.id]: item }
+    known.value = { ...known.value, [item.id]: item }
     form.title = detail.title || `盲文识别 #${detail.id}`
     form.assigned_date = todayString()
     form.due_date = ''
@@ -279,7 +364,7 @@ watch(
     if (!createOpen.value || value === '') return
     const sid = Number(value)
     const map: Record<number, PickerItem> = {}
-    for (const item of catalog.value) map[item.id] = item
+    for (const item of recognitionCatalog.value) map[item.id] = item
     for (const [key, item] of Object.entries(known.value)) map[Number(key)] = item
     selectedIds.value = selectedIds.value.filter((id) => {
       const item = map[id]
@@ -650,13 +735,24 @@ onMounted(async () => {
           <span>作业页面 <em>*</em></span>
           <PagePicker
             v-model="selectedIds"
-            :catalog="compatibleCatalog"
+            remote
+            :catalog="recognitionCatalog"
             :known="known"
-            :loading="catalogLoading"
+            :loading="recognitionsLoading"
+            :error="recognitionsError"
+            :total="recognitionTotal"
+            :offset="recognitionOffset"
+            :limit="RECOGNITION_PAGE_SIZE"
+            :student-id="pickerStudentId"
             :disabled="saving"
+            @search="onRecognitionSearch"
+            @page="onRecognitionPage"
+            @retry="retryRecognitionCatalog"
           />
-          <small v-if="form.student_id !== ''">只显示该学生或未关联学生的识别记录；切换学生会自动移除不匹配的已选页面。</small>
-          <small v-else>先选择学生可缩小可选范围；完成后还可到作业详情里调整页面。</small>
+          <small v-if="form.student_id !== ''">
+            搜索与分页由服务端按当前条件加载，已选页面跨页、跨搜索保留；当前仅显示该学生或未关联学生的识别记录，切换学生会自动移除不匹配的已选页面。
+          </small>
+          <small v-else>搜索与分页由服务端加载，已选页面跨页保留；先选择学生可缩小可选范围，完成后还可到作业详情里调整页面。</small>
         </div>
 
         <div v-if="formError" class="form-alert form-alert-error">

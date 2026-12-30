@@ -4,7 +4,7 @@ import { api, errorHint, errorMessage } from '../api'
 import { auth, isAdmin } from '../auth'
 import { roleLabel } from '../labels'
 import { toast } from '../ui'
-import { formatDateTime, formatPercent, formatScore, formatThreshold } from '../util'
+import { formatDateTime, formatPercent, formatThreshold } from '../util'
 import AppIcon from '../components/AppIcon.vue'
 import EmptyState from '../components/EmptyState.vue'
 
@@ -12,10 +12,10 @@ interface ThresholdMetrics {
   precision?: number | null
   recall?: number | null
   f1?: number | null
-  localization?: number | null
-  mAP50?: number | null
-  mAP50_95?: number | null
-  fitness?: number | null
+  localization_recall?: number | null
+  tp?: number | null
+  fp?: number | null
+  fn?: number | null
   [key: string]: unknown
 }
 
@@ -38,15 +38,14 @@ interface ValInfo {
 interface TestOverall {
   images?: number | null
   gt?: number | null
-  predicted?: number | null
+  pred?: number | null
   tp?: number | null
   fp?: number | null
   fn?: number | null
   precision?: number | null
   recall?: number | null
   f1?: number | null
-  detection_rate?: number | null
-  false_per_image?: number | null
+  localization_recall?: number | null
   [key: string]: unknown
 }
 
@@ -102,12 +101,13 @@ interface MetricItem {
   label: string
   display: string
   raw: string
+  missing: boolean
 }
 
 interface MetricDefinition {
   key: string
   label: string
-  kind: 'percent' | 'score' | 'int' | 'number'
+  kind: 'percent' | 'count' | 'decimal'
 }
 
 const VAL_METRICS: MetricDefinition[] = [
@@ -115,33 +115,38 @@ const VAL_METRICS: MetricDefinition[] = [
   { key: 'mAP50_95', label: 'mAP@0.5:0.95', kind: 'percent' },
   { key: 'precision', label: 'Precision（精确率）', kind: 'percent' },
   { key: 'recall', label: 'Recall（召回率）', kind: 'percent' },
-  { key: 'fitness', label: 'Fitness（综合适应度）', kind: 'score' },
+  { key: 'fitness', label: 'Fitness（综合适应度）', kind: 'decimal' },
 ]
 
-const TEST_METRICS: MetricDefinition[] = [{ key: 'mAP', label: 'mAP（测试集）', kind: 'percent' }]
+// 与归档模型卡 test.metrics 的真实结构对齐（mAP50 / mAP50_95）。
+const TEST_METRICS: MetricDefinition[] = [
+  { key: 'mAP50', label: 'mAP@0.5', kind: 'percent' },
+  { key: 'mAP50_95', label: 'mAP@0.5:0.95', kind: 'percent' },
+]
 
+// 与 test.overall 的真实结构对齐：pred 为预测框数，localization_recall 为定位召回率。
 const OVERALL_METRICS: MetricDefinition[] = [
-  { key: 'images', label: '图像数', kind: 'int' },
-  { key: 'gt', label: 'GT 框数', kind: 'int' },
-  { key: 'predicted', label: '预测框数', kind: 'int' },
-  { key: 'tp', label: 'TP（真正例）', kind: 'int' },
-  { key: 'fp', label: 'FP（假正例）', kind: 'int' },
-  { key: 'fn', label: 'FN（假负例）', kind: 'int' },
+  { key: 'images', label: '图像数', kind: 'count' },
+  { key: 'gt', label: 'GT 框数', kind: 'count' },
+  { key: 'pred', label: '预测框数', kind: 'count' },
+  { key: 'tp', label: 'TP（真正例）', kind: 'count' },
+  { key: 'fp', label: 'FP（假正例）', kind: 'count' },
+  { key: 'fn', label: 'FN（假负例）', kind: 'count' },
   { key: 'precision', label: 'Precision（精确率）', kind: 'percent' },
   { key: 'recall', label: 'Recall（召回率）', kind: 'percent' },
   { key: 'f1', label: 'F1', kind: 'percent' },
-  { key: 'detection_rate', label: '检测率', kind: 'percent' },
-  { key: 'false_per_image', label: '平均每图误检', kind: 'number' },
+  { key: 'localization_recall', label: '定位召回率', kind: 'percent' },
 ]
 
+// 与 threshold.selected_metrics 的真实结构对齐（precision/recall/f1/localization_recall + TP/FP/FN）。
 const THRESHOLD_METRICS: MetricDefinition[] = [
   { key: 'precision', label: 'Precision（精确率）', kind: 'percent' },
   { key: 'recall', label: 'Recall（召回率）', kind: 'percent' },
   { key: 'f1', label: 'F1', kind: 'percent' },
-  { key: 'localization', label: '定位召回率', kind: 'percent' },
-  { key: 'mAP50', label: 'mAP@0.5', kind: 'percent' },
-  { key: 'mAP50_95', label: 'mAP@0.5:0.95', kind: 'percent' },
-  { key: 'fitness', label: 'Fitness', kind: 'score' },
+  { key: 'localization_recall', label: '定位召回率', kind: 'percent' },
+  { key: 'tp', label: 'TP（真正例）', kind: 'count' },
+  { key: 'fp', label: 'FP（假正例）', kind: 'count' },
+  { key: 'fn', label: 'FN（假负例）', kind: 'count' },
 ]
 
 /* ------------------------------ 模型与健康状态 ------------------------------ */
@@ -187,37 +192,36 @@ function formatRawNumber(value: number): string {
   return String(Number(value.toFixed(4)))
 }
 
-function formatMetric(def: MetricDefinition, value: unknown): MetricItem | null {
+function formatMetric(def: MetricDefinition, value: unknown): MetricItem {
   const num = toFiniteNumber(value)
-  if (num === null) return null
+  if (num === null) {
+    return { key: def.key, label: def.label, display: '—', raw: '未记录', missing: true }
+  }
   let display = ''
   let raw = ''
   if (def.kind === 'percent') {
     display = formatPercent(num, 2)
     raw = `原始值 ${formatRawNumber(num)}（0–1）`
-  } else if (def.kind === 'int') {
+  } else if (def.kind === 'count') {
     display = String(Math.round(num))
-  } else if (def.kind === 'score') {
-    display = formatScore(num)
-    raw = `原始值 ${formatRawNumber(num)}`
   } else {
     display = formatRawNumber(num)
     raw = `原始值 ${formatRawNumber(num)}`
   }
-  return { key: def.key, label: def.label, display, raw }
+  return { key: def.key, label: def.label, display, raw, missing: false }
+}
+
+function hasMetricSource(source: unknown): source is Record<string, unknown> {
+  return Boolean(source && typeof source === 'object' && !Array.isArray(source) && Object.keys(source).length > 0)
 }
 
 function buildMetrics(
   source: Record<string, unknown> | null | undefined,
   defs: MetricDefinition[],
 ): MetricItem[] {
-  if (!source) return []
-  const items: MetricItem[] = []
-  for (const def of defs) {
-    const formatted = formatMetric(def, source[def.key])
-    if (formatted) items.push(formatted)
-  }
-  return items
+  if (!hasMetricSource(source)) return []
+  // 只要模型卡提供了该组指标对象，就保留全部定义指标；缺失项显示占位符，避免误报整组为空。
+  return defs.map((def) => formatMetric(def, source[def.key]))
 }
 
 const threshold = computed<ThresholdInfo>(() => model.value?.threshold ?? {})
@@ -279,13 +283,13 @@ const testMetrics = computed<MetricItem[]>(() =>
 
 const overallMetrics = computed<MetricItem[]>(() => {
   const overall = model.value?.test?.overall
-  if (!overall || typeof overall !== 'object') return []
+  if (!hasMetricSource(overall)) return []
   return buildMetrics(overall as Record<string, unknown>, OVERALL_METRICS)
 })
 
 const thresholdMetrics = computed<MetricItem[]>(() => {
   const metrics = threshold.value.selected_metrics
-  if (!metrics || typeof metrics !== 'object') return []
+  if (!hasMetricSource(metrics)) return []
   return buildMetrics(metrics as Record<string, unknown>, THRESHOLD_METRICS)
 })
 
@@ -435,6 +439,120 @@ async function restoreDefaultThreshold(): Promise<void> {
 
 /* ------------------------------ 加载 ------------------------------ */
 
+/* ------------------------------ 操作留痕 ------------------------------ */
+
+interface AuditLog {
+  id: number
+  actor_username: string
+  actor_role: string
+  action: string
+  target_type: string
+  target_id: string
+  detail: string
+  ip: string
+  created_at: string
+}
+
+interface AuditPage {
+  items: AuditLog[]
+  total: number
+}
+
+const AUDIT_PAGE_SIZE = 20
+const AUDIT_ACTION_LABELS: Record<string, string> = {
+  'auth.login': '登录',
+  'auth.login_failed': '登录失败',
+  'auth.logout': '退出登录',
+  'auth.change_password': '修改密码',
+  'user.create': '新增账号',
+  'user.update': '修改账号',
+  'user.reset_password': '重置密码',
+  'student.create': '新增学生',
+  'student.update': '修改学生',
+  'student.delete': '删除学生',
+  'textbook.create': '新增教材',
+  'textbook.update': '修改教材',
+  'textbook.delete': '删除教材',
+  'textbook.favorite': '收藏教材',
+  'textbook.unfavorite': '取消收藏',
+  'recognition.create': '提交识别',
+  'recognition.update': '修改识别记录',
+  'recognition.rerun': '重新识别',
+  'assignment.create': '创建作业',
+  'assignment.update': '修改作业',
+  'assignment.delete': '删除作业',
+  'assignment.export': '导出结果',
+  'grading_error.create': '标记错点',
+  'grading_error.update': '修改错点',
+  'grading_error.delete': '删除错点',
+  'system.threshold_update': '调整阈值',
+}
+const AUDIT_ACTION_OPTIONS = [
+  { value: '', label: '全部操作' },
+  { value: 'auth.', label: '登录与账号' },
+  { value: 'user.', label: '账号管理' },
+  { value: 'student.', label: '学生档案' },
+  { value: 'textbook.', label: '教材与收藏' },
+  { value: 'recognition.', label: '实时识别' },
+  { value: 'assignment.', label: '作业与导出' },
+  { value: 'grading_error.', label: '错点标记' },
+  { value: 'system.', label: '系统设置' },
+]
+
+const auditLogs = ref<AuditLog[]>([])
+const auditTotal = ref(0)
+const auditOffset = ref(0)
+const auditLoading = ref(false)
+const auditError = ref('')
+const auditAction = ref('')
+const auditActor = ref('')
+let auditSeq = 0
+
+const auditPage = computed(() => Math.floor(auditOffset.value / AUDIT_PAGE_SIZE) + 1)
+const auditPageCount = computed(() => Math.max(1, Math.ceil(auditTotal.value / AUDIT_PAGE_SIZE)))
+
+function auditActionLabel(action: string): string {
+  return AUDIT_ACTION_LABELS[action] || action
+}
+
+async function fetchAuditLogs(nextOffset: number): Promise<void> {
+  const seq = ++auditSeq
+  auditLoading.value = true
+  auditError.value = ''
+  try {
+    const params = new URLSearchParams()
+    params.set('limit', String(AUDIT_PAGE_SIZE))
+    params.set('offset', String(Math.max(0, nextOffset)))
+    if (auditAction.value) params.set('action', auditAction.value)
+    const actor = auditActor.value.trim()
+    if (actor) params.set('actor', actor)
+    const result = await api.get<AuditPage>(`/system/logs?${params.toString()}`)
+    if (seq !== auditSeq) return
+    auditLogs.value = result.items
+    auditTotal.value = result.total
+    auditOffset.value = Math.max(0, nextOffset)
+  } catch (error) {
+    if (seq !== auditSeq) return
+    auditError.value = errorMessage(error)
+  } finally {
+    if (seq === auditSeq) auditLoading.value = false
+  }
+}
+
+function applyAuditFilters(): void {
+  void fetchAuditLogs(0)
+}
+
+function clearAuditFilters(): void {
+  auditAction.value = ''
+  auditActor.value = ''
+  void fetchAuditLogs(0)
+}
+
+function refreshAuditLogs(): void {
+  void fetchAuditLogs(auditOffset.value)
+}
+
 async function loadSettings(): Promise<void> {
   const seq = ++loadSeq
   loading.value = true
@@ -460,6 +578,7 @@ async function loadSettings(): Promise<void> {
 
 onMounted(() => {
   void loadSettings()
+  if (admin.value) void fetchAuditLogs(0)
 })
 </script>
 
@@ -694,7 +813,12 @@ onMounted(() => {
                   模型卡在选择阈值时记录的验证集指标（匹配 IoU = {{ formatThreshold(threshold.iou) }}）。
                 </p>
                 <div v-if="thresholdMetrics.length" class="metric-tiles metric-tiles-compact">
-                  <div v-for="item in thresholdMetrics" :key="item.key" class="metric-tile">
+                  <div
+                    v-for="item in thresholdMetrics"
+                    :key="item.key"
+                    class="metric-tile"
+                    :class="{ 'is-missing': item.missing }"
+                  >
                     <span class="metric-tile-label">{{ item.label }}</span>
                     <strong class="metric-tile-value">{{ item.display }}</strong>
                     <span v-if="item.raw" class="metric-tile-raw">{{ item.raw }}</span>
@@ -817,14 +941,19 @@ onMounted(() => {
                 <span class="badge badge-green">用于模型选优与阈值选择</span>
               </h2>
               <p class="section-sub">
-                模型卡记录的验证集指标（val.metrics）；mAP@0.5、mAP@0.5:0.95、Precision、Recall 按 0–1 原始值换算为百分比并保留两位小数，Fitness 按原值展示。
+                模型卡记录的验证集指标（val.metrics）；mAP@0.5、mAP@0.5:0.95、Precision、Recall 按 0–1 原始值换算为百分比并保留两位小数，Fitness 按小数原值展示，缺失值以“—”占位。
               </p>
             </div>
           </div>
 
           <template v-if="valMetrics.length">
             <div class="metric-tiles">
-              <div v-for="item in valMetrics" :key="item.key" class="metric-tile">
+              <div
+                v-for="item in valMetrics"
+                :key="item.key"
+                class="metric-tile"
+                :class="{ 'is-missing': item.missing }"
+              >
                 <span class="metric-tile-label">{{ item.label }}</span>
                 <strong class="metric-tile-value">{{ item.display }}</strong>
                 <span v-if="item.raw" class="metric-tile-raw">{{ item.raw }}</span>
@@ -847,7 +976,7 @@ onMounted(() => {
             <div>
               <dt>指标口径</dt>
               <dd>
-                mAP、Precision、Recall、F1、定位召回率按 0–1 原始值换算为百分比并保留两位小数；Fitness 与其余指标按模型卡原值展示，每个指标卡下方附原始值。
+                mAP、Precision、Recall、F1、定位召回率按 0–1 原始值换算为百分比并保留两位小数；Fitness 等小数值最多保留四位小数，计数按整数展示；每个指标卡下方附原始值，模型卡未记录的指标显示“—”。
               </dd>
             </div>
           </dl>
@@ -903,7 +1032,12 @@ onMounted(() => {
             <div class="eval-block">
               <h3 class="sub-title">检测指标 <span class="sub-hint">test.metrics</span></h3>
               <div v-if="testMetrics.length" class="metric-tiles">
-                <div v-for="item in testMetrics" :key="item.key" class="metric-tile">
+                <div
+                  v-for="item in testMetrics"
+                  :key="item.key"
+                  class="metric-tile"
+                  :class="{ 'is-missing': item.missing }"
+                >
                   <span class="metric-tile-label">{{ item.label }}</span>
                   <strong class="metric-tile-value">{{ item.display }}</strong>
                   <span v-if="item.raw" class="metric-tile-raw">{{ item.raw }}</span>
@@ -911,14 +1045,19 @@ onMounted(() => {
               </div>
               <p v-else class="empty-inline">
                 <AppIcon name="info" :size="16" />
-                模型卡未记录测试集检测指标（test.metrics 为空）。
+                模型卡未记录任何测试集检测指标（test.metrics 为空或缺失）。
               </p>
             </div>
 
             <div class="eval-block">
               <h3 class="sub-title">整体统计 <span class="sub-hint">test.overall</span></h3>
               <div v-if="overallMetrics.length" class="metric-tiles metric-tiles-dense">
-                <div v-for="item in overallMetrics" :key="item.key" class="metric-tile">
+                <div
+                  v-for="item in overallMetrics"
+                  :key="item.key"
+                  class="metric-tile"
+                  :class="{ 'is-missing': item.missing }"
+                >
                   <span class="metric-tile-label">{{ item.label }}</span>
                   <strong class="metric-tile-value">{{ item.display }}</strong>
                   <span v-if="item.raw" class="metric-tile-raw">{{ item.raw }}</span>
@@ -926,7 +1065,7 @@ onMounted(() => {
               </div>
               <p v-else class="empty-inline">
                 <AppIcon name="info" :size="16" />
-                模型卡未记录测试集整体统计（test.overall 为空）。
+                模型卡未记录任何测试集整体统计（test.overall 为空或缺失）。
               </p>
             </div>
 
@@ -950,7 +1089,7 @@ onMounted(() => {
           </div>
 
           <p class="eval-footnote">
-            百分比指标按 0–1 原始值换算为百分比并保留两位小数；图像数、GT 框数、预测框数与 TP/FP/FN 为计数原值；测试集仅作最终泛化评估，不参与调参。
+            百分比指标按 0–1 原始值换算为百分比并保留两位小数；图像数、GT 框数、预测框数与 TP/FP/FN 为计数原值；模型卡未记录的指标以“—”占位；测试集仅作最终泛化评估，不参与调参。
           </p>
         </section>
 
@@ -1115,6 +1254,105 @@ onMounted(() => {
                 修改密码可在侧边栏账号区的“修改密码”入口完成；退出登录后需要重新验证身份。
               </p>
             </div>
+          </div>
+        </section>
+
+        <!-- 操作留痕（仅管理员可见） -->
+        <section v-if="admin" class="card card-pad audit-card">
+          <div class="section-head eval-head">
+            <div>
+              <h2 class="section-title">操作留痕</h2>
+              <p class="section-sub">
+                登录、建档、识别、批改与导出等关键操作会写入本机审计日志；不记录密码、图片内容或教材正文。
+              </p>
+            </div>
+            <span class="badge badge-dot badge-green">共 {{ auditTotal }} 条</span>
+          </div>
+
+          <form class="audit-toolbar" @submit.prevent="applyAuditFilters">
+            <select v-model="auditAction" class="select-sm" aria-label="按操作类型筛选" @change="applyAuditFilters">
+              <option v-for="option in AUDIT_ACTION_OPTIONS" :key="option.value" :value="option.value">
+                {{ option.label }}
+              </option>
+            </select>
+            <input
+              v-model="auditActor"
+              class="audit-input"
+              type="search"
+              maxlength="50"
+              placeholder="按操作者用户名筛选"
+              aria-label="按操作者筛选"
+            />
+            <button class="btn btn-sm btn-primary" type="submit" :disabled="auditLoading">查询</button>
+            <button
+              v-if="auditAction || auditActor.trim()"
+              class="btn btn-sm btn-ghost"
+              type="button"
+              :disabled="auditLoading"
+              @click="clearAuditFilters"
+            >
+              重置
+            </button>
+            <button class="btn btn-sm btn-ghost audit-refresh" type="button" :disabled="auditLoading" @click="refreshAuditLogs">
+              <AppIcon name="refresh" :size="14" />
+              刷新
+            </button>
+          </form>
+
+          <div v-if="auditError" class="form-alert form-alert-error" role="alert">
+            <AppIcon name="alert" :size="16" />
+            <span>操作日志加载失败：{{ auditError }}</span>
+          </div>
+
+          <div class="audit-table-wrap">
+            <table v-if="auditLogs.length" class="audit-table">
+              <thead>
+                <tr>
+                  <th>时间</th>
+                  <th>操作者</th>
+                  <th>操作</th>
+                  <th>对象</th>
+                  <th>说明</th>
+                  <th>来源 IP</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr v-for="log in auditLogs" :key="log.id">
+                  <td class="audit-time">{{ formatDateTime(log.created_at) }}</td>
+                  <td>{{ log.actor_username || '—' }}</td>
+                  <td>
+                    <span class="audit-action">{{ auditActionLabel(log.action) }}</span>
+                  </td>
+                  <td class="audit-target">
+                    {{ log.target_type ? `${log.target_type}${log.target_id ? ` #${log.target_id}` : ''}` : '—' }}
+                  </td>
+                  <td class="audit-detail">{{ log.detail || '—' }}</td>
+                  <td class="audit-ip">{{ log.ip || '—' }}</td>
+                </tr>
+              </tbody>
+            </table>
+            <p v-else-if="auditLoading" class="audit-empty">正在加载操作日志…</p>
+            <p v-else class="audit-empty">暂无符合条件的操作记录。</p>
+          </div>
+
+          <div v-if="auditTotal > AUDIT_PAGE_SIZE" class="audit-pager">
+            <button
+              class="btn btn-sm btn-ghost"
+              type="button"
+              :disabled="auditLoading || auditOffset === 0"
+              @click="fetchAuditLogs(auditOffset - AUDIT_PAGE_SIZE)"
+            >
+              上一页
+            </button>
+            <span>第 {{ auditPage }} / {{ auditPageCount }} 页</span>
+            <button
+              class="btn btn-sm btn-ghost"
+              type="button"
+              :disabled="auditLoading || auditOffset + AUDIT_PAGE_SIZE >= auditTotal"
+              @click="fetchAuditLogs(auditOffset + AUDIT_PAGE_SIZE)"
+            >
+              下一页
+            </button>
           </div>
         </section>
       </div>
@@ -1642,6 +1880,10 @@ onMounted(() => {
   font-size: 19px;
 }
 
+.metric-tile.is-missing .metric-tile-value {
+  color: var(--faint);
+}
+
 .metric-tile-raw {
   color: var(--faint);
   font-size: 10.5px;
@@ -2119,5 +2361,114 @@ onMounted(() => {
   .metric-tiles-dense {
     grid-template-columns: minmax(0, 1fr);
   }
+}
+
+.audit-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+  margin: 14px 0 12px;
+}
+
+.audit-input {
+  flex: 1 1 200px;
+  min-width: 160px;
+  max-width: 300px;
+  height: 42px;
+  padding: 0 14px;
+  border: 1px solid var(--line-strong);
+  border-radius: 999px;
+  background: var(--surface);
+  font-family: inherit;
+  font-size: 13px;
+  color: var(--ink-2);
+}
+
+.audit-input:focus {
+  outline: none;
+  border-color: var(--green);
+  box-shadow: 0 0 0 3px rgba(27, 77, 61, 0.1);
+}
+
+.audit-refresh {
+  margin-left: auto;
+}
+
+.audit-table-wrap {
+  overflow-x: auto;
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  background: var(--surface);
+}
+
+.audit-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 13px;
+}
+
+.audit-table th {
+  padding: 10px 12px;
+  text-align: left;
+  font-weight: 600;
+  color: var(--muted);
+  font-size: 12px;
+  white-space: nowrap;
+  border-bottom: 1px solid var(--line);
+  background: rgba(27, 77, 61, 0.04);
+}
+
+.audit-table td {
+  padding: 10px 12px;
+  vertical-align: top;
+  border-bottom: 1px solid var(--line);
+  color: var(--ink-2);
+}
+
+.audit-table tr:last-child td {
+  border-bottom: none;
+}
+
+.audit-time,
+.audit-ip,
+.audit-target {
+  white-space: nowrap;
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.audit-action {
+  display: inline-block;
+  padding: 2px 9px;
+  border-radius: 999px;
+  background: rgba(27, 77, 61, 0.08);
+  color: var(--green);
+  font-size: 12px;
+  white-space: nowrap;
+}
+
+.audit-detail {
+  min-width: 180px;
+  max-width: 340px;
+  word-break: break-word;
+}
+
+.audit-empty {
+  margin: 0;
+  padding: 26px 16px;
+  text-align: center;
+  color: var(--muted);
+  font-size: 13px;
+}
+
+.audit-pager {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 14px;
+  margin-top: 12px;
+  color: var(--muted);
+  font-size: 12px;
 }
 </style>

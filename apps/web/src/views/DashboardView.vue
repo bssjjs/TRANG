@@ -36,6 +36,13 @@ const assignmentTotal = ref(0)
 const textbooks = ref<Textbook[]>([])
 const textbookTotal = ref(0)
 const model = ref<ModelInfo | null>(null)
+const studentsFailed = ref(false)
+const statsFailed = ref(false)
+const recognitionsFailed = ref(false)
+const assignmentsFailed = ref(false)
+const textbooksFailed = ref(false)
+const modelFailed = ref(false)
+const allFailed = ref(false)
 
 const greeting = computed(() => {
   const hour = new Date().getHours()
@@ -57,35 +64,47 @@ const favoriteTextbooks = computed(() => textbooks.value.filter((item) => item.f
 const metrics = computed(() => [
   {
     label: '在册学生',
-    value: String(studentTotal.value),
-    unit: '人',
-    note: '用于关联识别与批改记录',
+    value: studentsFailed.value ? '—' : String(studentTotal.value),
+    unit: studentsFailed.value ? '' : '人',
+    note: studentsFailed.value ? '数据暂时无法加载' : '用于关联识别与批改记录',
     icon: 'students',
     tone: 'green',
   },
   {
     label: '识别记录',
-    value: String(recognitionTotal.value),
-    unit: '份',
-    note: '原始图片与检测结果留存',
+    value: recognitionsFailed.value ? '—' : String(recognitionTotal.value),
+    unit: recognitionsFailed.value ? '' : '份',
+    note: recognitionsFailed.value ? '数据暂时无法加载' : '原始图片与检测结果留存',
     icon: 'scan',
     tone: 'gold',
   },
   {
     label: '批改记录',
-    value: String(assignmentTotal.value),
-    unit: '份',
-    note: stats.value ? `其中 ${stats.value.summary.graded_count} 份已批改` : '按学生归档作业',
+    value: assignmentsFailed.value ? '—' : String(assignmentTotal.value),
+    unit: assignmentsFailed.value ? '' : '份',
+    note: assignmentsFailed.value
+      ? '数据暂时无法加载'
+      : statsFailed.value
+        ? '批改概况暂时无法加载'
+        : stats.value
+          ? `其中 ${stats.value.summary.graded_count} 份已批改`
+          : '按学生归档作业',
     icon: 'assignments',
     tone: 'blue',
   },
   {
     label: '平均得分',
-    value: stats.value?.summary.average_score === null || stats.value?.summary.average_score === undefined
+    value: statsFailed.value
       ? '—'
-      : formatScore(stats.value.summary.average_score),
-    unit: stats.value?.summary.average_score === null || stats.value?.summary.average_score === undefined ? '' : '分',
-    note: '基于已录入分数的批改记录',
+      : stats.value?.summary.average_score === null || stats.value?.summary.average_score === undefined
+        ? '—'
+        : formatScore(stats.value.summary.average_score),
+    unit: statsFailed.value
+      ? ''
+      : stats.value?.summary.average_score === null || stats.value?.summary.average_score === undefined
+        ? ''
+        : '分',
+    note: statsFailed.value ? '数据暂时无法加载' : '基于已录入分数的批改记录',
     icon: 'chart',
     tone: 'green',
   },
@@ -94,6 +113,13 @@ const metrics = computed(() => [
 async function loadDashboard() {
   loading.value = true
   loadError.value = ''
+  studentsFailed.value = false
+  statsFailed.value = false
+  recognitionsFailed.value = false
+  assignmentsFailed.value = false
+  textbooksFailed.value = false
+  modelFailed.value = false
+  allFailed.value = false
   const results = await Promise.allSettled([
     api.get<Page<Student>>('/students?limit=1&offset=0'),
     api.get<Statistics>('/statistics'),
@@ -104,29 +130,55 @@ async function loadDashboard() {
   ])
   const [studentsRes, statsRes, recogRes, assignRes, bookRes, modelRes] = results
   let failures = 0
+  const failedLabels: string[] = []
   if (studentsRes.status === 'fulfilled') studentTotal.value = studentsRes.value.total
-  else failures += 1
+  else {
+    failures += 1
+    studentsFailed.value = true
+    failedLabels.push('在册学生')
+  }
   if (statsRes.status === 'fulfilled') stats.value = statsRes.value
-  else failures += 1
+  else {
+    failures += 1
+    statsFailed.value = true
+    failedLabels.push('统计数据')
+  }
   if (recogRes.status === 'fulfilled') {
     recognitions.value = recogRes.value.items
     recognitionTotal.value = recogRes.value.total
-  } else failures += 1
+  } else {
+    failures += 1
+    recognitionsFailed.value = true
+    failedLabels.push('最近识别')
+  }
   if (assignRes.status === 'fulfilled') {
     assignments.value = assignRes.value.items
     assignmentTotal.value = assignRes.value.total
-  } else failures += 1
+  } else {
+    failures += 1
+    assignmentsFailed.value = true
+    failedLabels.push('最近批改')
+  }
   if (bookRes.status === 'fulfilled') {
     textbooks.value = bookRes.value.items
     textbookTotal.value = bookRes.value.total
-  } else failures += 1
+  } else {
+    failures += 1
+    textbooksFailed.value = true
+    failedLabels.push('教材书架')
+  }
   if (modelRes.status === 'fulfilled') model.value = modelRes.value
-  else failures += 1
-  if (results.every((item) => item.status === 'rejected')) {
-    loadError.value = errorMessage(results[0]!.status === 'rejected' ? results[0]!.reason : null)
+  else {
+    failures += 1
+    modelFailed.value = true
+    failedLabels.push('模型信息')
+  }
+  if (failures > 0) {
+    allFailed.value = failures === results.length
+    loadError.value = allFailed.value
+      ? errorMessage(results[0]!.status === 'rejected' ? results[0]!.reason : null)
+      : `部分工作台数据未能加载（${failedLabels.join('、')}），相关区域暂不可用。`
     toast(loadError.value, 'error')
-  } else if (failures > 0) {
-    toast('部分工作台数据未能加载，可稍后刷新重试', 'info')
   }
   loading.value = false
 }
@@ -167,12 +219,16 @@ onMounted(loadDashboard)
       <div class="hero-aside">
         <div class="hero-model-card">
           <span class="hero-model-caption">当前检测模型</span>
-          <strong>{{ model?.model ?? 'DSBI · YOLO 检测' }}</strong>
-          <div class="hero-model-row">
+          <strong>{{ modelFailed ? '模型信息暂不可用' : model?.model ?? 'DSBI · YOLO 检测' }}</strong>
+          <div v-if="modelFailed" class="hero-model-row">
+            <span>状态</span>
+            <b>加载失败，阈值与指标暂不可用</b>
+          </div>
+          <div v-else class="hero-model-row">
             <span>置信度阈值</span>
             <b>{{ model ? formatThreshold(model.threshold.effective) : '—' }}</b>
           </div>
-          <div class="hero-model-row">
+          <div v-if="!modelFailed" class="hero-model-row">
             <span>验证集 mAP50</span>
             <b>{{ model ? formatPercent(model.val?.metrics?.mAP50) : '—' }}</b>
           </div>
@@ -188,7 +244,7 @@ onMounted(loadDashboard)
       <AppIcon name="alert" :size="18" />
       <div>
         <strong>{{ loadError }}</strong>
-        <p>请确认后端服务已启动，然后重试。</p>
+        <p>{{ allFailed ? '请确认后端服务已启动，然后重试。' : '失败的区域已标记为暂不可用，可点击“重新加载”重试。' }}</p>
       </div>
       <button class="btn btn-sm btn-ghost" type="button" @click="loadDashboard">重新加载</button>
     </div>
@@ -220,6 +276,12 @@ onMounted(loadDashboard)
           </button>
         </div>
         <div v-if="loading" class="loading-block"><span class="spinner"></span>正在读取工作台…</div>
+        <div v-else-if="recognitionsFailed" class="empty-wrap" role="alert">
+          <div class="empty-icon"><AppIcon name="alert" :size="26" /></div>
+          <h3>最近识别暂时无法加载</h3>
+          <p>识别记录请求失败，这里不代表没有记录。请稍后重试。</p>
+          <button class="btn btn-primary btn-sm" type="button" @click="loadDashboard">重新加载</button>
+        </div>
         <div v-else-if="recognitions.length === 0" class="empty-wrap">
           <div class="empty-icon"><AppIcon name="scan" :size="26" /></div>
           <h3>还没有识别记录</h3>
@@ -262,6 +324,12 @@ onMounted(loadDashboard)
           </button>
         </div>
         <div v-if="loading" class="loading-block"><span class="spinner"></span>正在读取工作台…</div>
+        <div v-else-if="assignmentsFailed" class="empty-wrap" role="alert">
+          <div class="empty-icon"><AppIcon name="alert" :size="26" /></div>
+          <h3>最近批改暂时无法加载</h3>
+          <p>批改记录请求失败，这里不代表没有记录。请稍后重试。</p>
+          <button class="btn btn-primary btn-sm" type="button" @click="loadDashboard">重新加载</button>
+        </div>
         <div v-else-if="assignments.length === 0" class="empty-wrap">
           <div class="empty-icon"><AppIcon name="assignments" :size="26" /></div>
           <h3>还没有批改记录</h3>
@@ -330,38 +398,44 @@ onMounted(loadDashboard)
             <p class="section-sub">教学中常用的课文与参考文本</p>
           </div>
           <button class="link-btn" type="button" @click="navigate('/textbooks')">
-            全部 {{ textbookTotal }} 本 <AppIcon name="arrowRight" :size="15" />
+            {{ textbooksFailed ? '查看教材' : `全部 ${textbookTotal} 本` }} <AppIcon name="arrowRight" :size="15" />
           </button>
         </div>
         <div v-if="loading" class="loading-block"><span class="spinner"></span>正在读取教材…</div>
         <template v-else>
-          <div v-if="favoriteTextbooks.length > 0" class="shelf-favorites">
-            <button
-              v-for="book in favoriteTextbooks"
-              :key="book.id"
-              class="book-mini"
-              type="button"
-              @click="navigate('/textbooks', { id: book.id })"
-            >
-              <span class="book-spine"></span>
-              <span class="book-mini-body">
-                <strong>{{ book.title }}</strong>
-                <small>{{ book.description || '常用盲文教材' }}</small>
-              </span>
-              <AppIcon name="star" :size="14" filled />
-            </button>
+          <div v-if="textbooksFailed" class="shelf-empty" role="alert">
+            <p>教材数据暂时无法加载，这里不代表没有教材。请稍后重试。</p>
+            <button class="btn btn-soft btn-sm" type="button" @click="loadDashboard">重新加载</button>
           </div>
-          <div v-else class="shelf-empty">
-            <p>还没有收藏教材。收藏的教材会优先显示在这里，并参与识别时的词库参考。</p>
-            <button class="btn btn-soft btn-sm" type="button" @click="navigate('/textbooks')">
-              <AppIcon name="bookOpen" :size="15" />
-              浏览教材库
-            </button>
-          </div>
-          <div class="shelf-meta">
-            <span><AppIcon name="textbook" :size="15" /> 内置课文与盲文对照表可用</span>
-            <span v-if="stats"><AppIcon name="check" :size="15" /> 累计已完成 {{ stats.summary.reviewed_page_count }} 页人工校对</span>
-          </div>
+          <template v-else>
+            <div v-if="favoriteTextbooks.length > 0" class="shelf-favorites">
+              <button
+                v-for="book in favoriteTextbooks"
+                :key="book.id"
+                class="book-mini"
+                type="button"
+                @click="navigate('/textbooks', { id: book.id })"
+              >
+                <span class="book-spine"></span>
+                <span class="book-mini-body">
+                  <strong>{{ book.title }}</strong>
+                  <small>{{ book.description || '常用盲文教材' }}</small>
+                </span>
+                <AppIcon name="star" :size="14" filled />
+              </button>
+            </div>
+            <div v-else class="shelf-empty">
+              <p>还没有收藏教材。收藏的教材会优先显示在这里，并参与识别时的词库参考。</p>
+              <button class="btn btn-soft btn-sm" type="button" @click="navigate('/textbooks')">
+                <AppIcon name="bookOpen" :size="15" />
+                浏览教材库
+              </button>
+            </div>
+            <div class="shelf-meta">
+              <span><AppIcon name="textbook" :size="15" /> 内置课文与盲文对照表可用</span>
+              <span v-if="stats && !statsFailed"><AppIcon name="check" :size="15" /> 累计已完成 {{ stats.summary.reviewed_page_count }} 页人工校对</span>
+            </div>
+          </template>
         </template>
       </section>
     </div>

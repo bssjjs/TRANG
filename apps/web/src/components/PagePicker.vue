@@ -19,12 +19,33 @@ const props = withDefaults(
     known?: Record<number, PickerItem>
     loading?: boolean
     disabled?: boolean
+    /** 远程分页/搜索模式：catalog 只是当前页，父组件响应 search/page/retry 事件重新加载。 */
+    remote?: boolean
+    error?: string
+    total?: number | null
+    offset?: number
+    limit?: number
+    /** 仅显示该学生或未关联学生的识别记录；为 null / undefined 时显示全部。 */
+    studentId?: number | null
   }>(),
-  { known: () => ({}), loading: false, disabled: false },
+  {
+    known: () => ({}),
+    loading: false,
+    disabled: false,
+    remote: false,
+    error: '',
+    total: null,
+    offset: 0,
+    limit: 50,
+    studentId: null,
+  },
 )
 
 const emit = defineEmits<{
   (event: 'update:modelValue', value: number[]): void
+  (event: 'search', keyword: string): void
+  (event: 'page', delta: number): void
+  (event: 'retry'): void
 }>()
 
 const keyword = ref('')
@@ -40,13 +61,74 @@ const selectedItems = computed<PickerItem[]>(() =>
   props.modelValue.map((id) => itemMap.value[id] || { id, title: `识别记录 #${id}`, student_name: '未关联学生' }),
 )
 
+const hasStudentFilter = computed(() => props.studentId !== null && props.studentId !== undefined)
+const studentFilterValue = computed<number | null>(() => {
+  if (!hasStudentFilter.value) return null
+  const sid = Number(props.studentId)
+  return Number.isFinite(sid) ? sid : null
+})
+
+function matchesStudent(item: PickerItem): boolean {
+  const sid = studentFilterValue.value
+  if (sid === null) return true
+  if (item.student_id === null || item.student_id === undefined) return true
+  return item.student_id === sid
+}
+
+const visibleCatalog = computed<PickerItem[]>(() => props.catalog.filter(matchesStudent))
+
+const pageSize = computed(() =>
+  Number.isFinite(props.limit) && props.limit > 0 ? Math.floor(props.limit) : 50,
+)
+const currentOffset = computed(() =>
+  Number.isFinite(props.offset) ? Math.max(0, Math.floor(props.offset)) : 0,
+)
+const serverTotal = computed(() => {
+  if (typeof props.total === 'number' && Number.isFinite(props.total) && props.total >= 0) {
+    return Math.floor(props.total)
+  }
+  return props.catalog.length
+})
+const totalPages = computed(() => Math.max(1, Math.ceil(serverTotal.value / pageSize.value)))
+const currentPage = computed(() =>
+  Math.min(totalPages.value, Math.floor(currentOffset.value / pageSize.value) + 1),
+)
+const displayTotal = computed(() => (props.remote ? serverTotal.value : visibleCatalog.value.length))
+const showPager = computed(
+  () => props.remote && !props.loading && !props.error && (serverTotal.value > pageSize.value || currentOffset.value > 0),
+)
+const headerTotalText = computed(() => {
+  const base = `共 ${displayTotal.value} 份已完成识别`
+  if (props.remote && hasStudentFilter.value) return `${base}（仅显示该学生或未关联学生的记录）`
+  return base
+})
+
 const availableItems = computed<PickerItem[]>(() => {
   const query = keyword.value.trim().toLowerCase()
-  return props.catalog.filter((item) => {
+  return visibleCatalog.value.filter((item) => {
     if (props.modelValue.includes(item.id)) return false
+    // 远程模式的关键词由服务端筛选，不能再按当前页字段二次过滤，否则会误删服务端匹配项。
+    if (props.remote) return true
     if (!query) return true
     return `${item.title} ${item.student_name || ''} ${item.id}`.toLowerCase().includes(query)
   })
+})
+
+const emptyMessage = computed<string>(() => {
+  const trimmed = keyword.value.trim()
+  if (props.remote && props.catalog.length === 0 && trimmed) {
+    return '没有匹配的识别记录，换个关键词试试。'
+  }
+  if (props.catalog.length === 0) {
+    if (hasStudentFilter.value) return '当前页没有该学生或未关联学生的识别记录，请翻页或更换关键词。'
+    return '还没有已完成的识别记录。请先到“盲文识别”上传并完成一份作业。'
+  }
+  if (visibleCatalog.value.length === 0) {
+    return '当前页没有该学生或未关联学生的识别记录，请翻页或更换关键词。'
+  }
+  if (trimmed) return '没有匹配的识别记录，换个关键词试试。'
+  if (hasStudentFilter.value) return '当前页没有该学生或未关联学生的识别记录，请翻页或更换关键词。'
+  return '所有可用的识别记录都已添加到作业中。'
 })
 
 function update(ids: number[]) {
@@ -74,6 +156,22 @@ function move(index: number, delta: number) {
   if (item === undefined) return
   next.splice(target, 0, item)
   update(next)
+}
+
+function onKeywordInput(): void {
+  if (props.remote) emit('search', keyword.value)
+}
+
+function goPage(delta: number): void {
+  if (!showPager.value || props.disabled || props.loading) return
+  const next = currentOffset.value + delta * pageSize.value
+  if (next < 0 || next >= serverTotal.value) return
+  emit('page', delta)
+}
+
+function retry(): void {
+  if (props.loading) return
+  emit('retry')
 }
 </script>
 
@@ -133,21 +231,35 @@ function move(index: number, delta: number) {
     <div class="picker-block">
       <div class="picker-head">
         <strong><AppIcon name="scan" :size="15" /> 可添加的识别记录</strong>
-        <span>共 {{ catalog.length }} 份已完成识别</span>
+        <span>{{ headerTotalText }}</span>
       </div>
       <div class="search-box picker-search">
         <AppIcon name="search" :size="15" />
-        <input v-model="keyword" type="search" placeholder="搜索标题、学生或编号…" aria-label="搜索可添加的识别记录" />
+        <input
+          v-model="keyword"
+          type="search"
+          placeholder="搜索标题、学生或编号…"
+          aria-label="搜索可添加的识别记录"
+          @input="onKeywordInput"
+        />
       </div>
       <div v-if="loading" class="picker-loading">
         <span class="spinner spinner-sm"></span>
         正在加载识别记录…
       </div>
-      <div v-else-if="catalog.length === 0" class="picker-empty">
-        还没有已完成的识别记录。请先到“盲文识别”上传并完成一份作业。
+      <div v-else-if="error" class="picker-error" role="alert">
+        <span class="picker-error-icon"><AppIcon name="alert" :size="16" /></span>
+        <div class="picker-error-main">
+          <strong>识别记录加载失败</strong>
+          <p>{{ error }}</p>
+        </div>
+        <button type="button" class="btn btn-sm btn-ghost picker-retry" :disabled="loading || disabled" @click="retry">
+          <AppIcon name="refresh" :size="14" />
+          重试
+        </button>
       </div>
       <div v-else-if="availableItems.length === 0" class="picker-empty">
-        {{ keyword.trim() ? '没有匹配的识别记录，换个关键词试试。' : '所有可用的识别记录都已添加到作业中。' }}
+        {{ emptyMessage }}
       </div>
       <div v-else class="available-list">
         <button
@@ -169,6 +281,27 @@ function move(index: number, delta: number) {
             <AppIcon name="plus" :size="14" />
             添加
           </span>
+        </button>
+      </div>
+      <div v-if="showPager" class="picker-pager">
+        <button
+          type="button"
+          class="btn btn-sm btn-ghost"
+          :disabled="disabled || loading || currentPage <= 1"
+          @click="goPage(-1)"
+        >
+          <AppIcon name="back" :size="14" />
+          上一页
+        </button>
+        <span>第 {{ currentPage }} / {{ totalPages }} 页 · 每页 {{ pageSize }} 条</span>
+        <button
+          type="button"
+          class="btn btn-sm btn-ghost"
+          :disabled="disabled || loading || currentPage >= totalPages"
+          @click="goPage(1)"
+        >
+          下一页
+          <AppIcon name="arrowRight" :size="14" />
         </button>
       </div>
     </div>
@@ -225,6 +358,61 @@ function move(index: number, delta: number) {
   font-size: 12px;
   line-height: 1.7;
   text-align: center;
+}
+
+.picker-error {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 10px 12px;
+  border-radius: 10px;
+  border: 1px solid rgba(176, 68, 54, 0.25);
+  background: var(--red-soft);
+  color: #9c3b2e;
+  font-size: 12px;
+  line-height: 1.6;
+}
+
+.picker-error-icon {
+  flex-shrink: 0;
+  margin-top: 2px;
+}
+
+.picker-error-main {
+  flex: 1;
+  min-width: 0;
+}
+
+.picker-error-main strong {
+  display: block;
+  font-size: 12px;
+}
+
+.picker-error-main p {
+  margin: 2px 0 0;
+  word-break: break-word;
+}
+
+.picker-retry {
+  flex-shrink: 0;
+  gap: 4px;
+}
+
+.picker-pager {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-wrap: wrap;
+  gap: 8px 12px;
+  margin-top: 8px;
+  padding-top: 8px;
+  border-top: 1px solid var(--line);
+  color: var(--muted);
+  font-size: 11px;
+}
+
+.picker-pager .btn {
+  gap: 4px;
 }
 
 .selected-list {

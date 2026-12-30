@@ -125,10 +125,25 @@ async function request<T>(path: string, init: RequestInit & RequestOptions = {})
   if (!response.ok) throw await parseError(response)
   if (response.status === 204) return undefined as T
   const contentType = response.headers.get('Content-Type') || ''
-  if (!contentType.includes('application/json')) {
-    return (await response.text()) as unknown as T
+  const mediaType = contentType.split(';')[0]?.trim().toLowerCase() || ''
+  if (mediaType !== 'application/json' && !mediaType.endsWith('+json')) {
+    throw new ApiError('服务返回了非 JSON 响应', {
+      status: response.status,
+      code: 'invalid_response',
+      hint: contentType
+        ? `响应 Content-Type 为 ${contentType}，不是 application/json；请确认后端服务已启动且接口地址正确`
+        : '响应缺少 application/json 类型的 Content-Type；请确认后端服务已启动且接口地址正确',
+    })
   }
-  return (await response.json()) as T
+  try {
+    return (await response.json()) as T
+  } catch {
+    throw new ApiError('服务返回的 JSON 响应无法解析', {
+      status: response.status,
+      code: 'invalid_json',
+      hint: '响应内容可能为空、被截断或不是合法 JSON；请稍后重试或检查后端日志',
+    })
+  }
 }
 
 function isFormData(body: unknown): body is FormData {
