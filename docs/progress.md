@@ -12,8 +12,8 @@
 | 3 D5–D8 平台链路 | 已完成 | 最小推理闭环（3.1 `odp infer run`）、预处理与质量校验（3.2）、现行盲文规则解码与中文候选（3.3）、推理去重后处理、端到端流水线、人工校对与 TXT/Word/标注图导出（3.4）；自动化测试全绿，真实端到端链路已跑通；转写文本质量仍受上游检测误检限制（如实记录，不宣称中文准确率）；Web 与教材库/作业批改等业务留在阶段 4/5 |
 | 4 后端/数据库/权限/中文 | 已完成 | FastAPI + SQLite 业务后端（`odp web serve`）、JWT/bcrypt 鉴权与管理员/教师 RBAC、学生/识别/校对/重识别/作业/批改错点/统计导出/教材库/模型阈值接口，教材词句接入转写加权；31 个 API 路径，阶段 4 代码与文档提交 `da6d519`（4.1–4.7）。阶段 5 收口在其上补齐教材来源、作业日期筛选、坐标联动与 63 条对照表 |
 | 5 响应式 Web 八项功能 | 已完成 | 在阶段 4 已实现的 Admin/Teacher 八项响应式页面基础上，2026-12-30 按审计清单 G1–G9 收口：识别详情行/可疑词/盲符框坐标联动与点读缩放；63 条对照表及数字串/标点/拉丁字母解码；教材来源字段与迁移；作业日期筛选；选项加载失败重试与 500 截断提示；作业添加识别页分页/关键词搜索；Modal/抽屉焦点陷阱与关闭归还、重拍/相册、键盘记录卡片；前后端阈值/分数口径统一与导出修复；前端 Vitest 与几何/表格/来源/格式测试补齐。Chromium 1440px 与 390px 移动端 25 项 E2E 全部通过；收口时全量 `pytest 826 passed, 3 skipped`、Vitest 10 项。详见第 5 节 |
-| 6 联调、测试与演示 | 进行中（收尾补丁已完成开发与自动化验证，最终验收待用户确认） | 阶段 5 收口时 `pytest 826 passed, 3 skipped`、ruff、Vue 类型检查/生产构建、Vitest 10 项与真实模型桌面/移动端 25 项 E2E 已验证；2026-12-30 后新增：85 张外部网络图盘点与 20 张探索性诊断、审计补丁（数据质检重复图检查、上传空白/缺边预检、操作日志、日期筛选、学生保护、分数 half-up、安全与前端修复）、数据复检与两份新分析报告、高分辨率验证集负结果、合成干净基准 CER、隔离演示脚本 `scripts/demo.py`；最新全量 `pytest 873 passed, 3 skipped`、Vitest 12 个文件 67 项通过，详见 6.4–6.7 |
-| 7 文档、验收与收尾 | 进行中 | 每个阶段同步更新 README、进度与设计文档；2026-12-30 已修正 D4 复检口径、测试数字、测试集两次评估与 188 条 mask=0 格行等表述，补记审计补丁与最新实验；工作区改动尚未 git commit，最终验收清单与提交待用户确认 |
+| 6 联调、测试与演示 | 已完成（2026-12-30） | 阶段 5 收口时 `pytest 826 passed, 3 skipped`、ruff、Vue 类型检查/生产构建、Vitest 10 项与真实模型桌面/移动端 25 项 E2E 已验证；2026-12-30 新增：85 张外部网络图盘点与 20 张探索性诊断、审计补丁（数据质检重复图检查、上传空白/缺边预检、操作日志、日期筛选、学生保护、分数 half-up、安全与前端修复）、数据复检与两份新分析报告、高分辨率验证集负结果、合成干净基准 CER、隔离演示脚本 `scripts/demo.py`；全量 `pytest 873 passed, 3 skipped`、Vitest 12 个文件 67 项通过，演示 24/24 通过，详见 6.4–6.7 与 7.4 |
+| 7 文档、验收与收尾 | 自动化收尾已完成；最终人工验收待使用者执行 | 2026-12-30 已修正 D4 复检口径、测试数字、测试集两次评估与 188 条 mask=0 格行等表述；新增 Windows 一键启动脚本 `start_web.cmd` / `scripts/start_web.ps1` 并在隔离工作区实测；新增 [acceptance-checklist.md](acceptance-checklist.md)；同步 README 快速开始/权限表/FAQ 与前端“测试集已冻结”文案；全部检查重新通过、原始数据哈希核对一致并分主题提交（7.1–7.5）。最终人工验收需使用者按清单在电脑与手机浏览器操作并签字（7.6） |
 
 ## 阶段 0：项目迁移、清理与基线（2026-12-28）
 
@@ -598,7 +598,7 @@ cd apps/web && npm run build → vue-tsc --noEmit 与 vite build 通过
 
 ## 阶段 6 收尾：审计补丁、数据复检与实验（2026-12-30）
 
-本节记录阶段 6 的收尾补丁。**除本节明确列出的新发现外，阶段 2–5 的生产模型、阈值与历史训练/评估运行均未修改，也没有重新训练模型。** 截至本节写入时，上述代码、测试、配置与文档改动仍在工作区中、尚未 git commit。
+本节记录阶段 6 的收尾补丁。**除本节明确列出的新发现外，阶段 2–5 的生产模型、阈值与历史训练/评估运行均未修改，也没有重新训练模型。** 本节写入时上述改动尚未 git commit；后已按主题提交（见 7.5），相关验证状态以 7.4 最新复核为准。
 
 ### 6.4 审计修复与新增能力
 
@@ -647,5 +647,54 @@ uv run --no-sync python scripts/demo.py --port 8765 →  演示脚本 24/24 项�
 
 1. **自动转写质量未解决，且原因更清楚**：上游检测在密集小目标上误检多，框级 mAP/recall 与“框位置重合但类别错”同时存在；即使完美检测，当前无纠错顺序解码在合成基准上的 CER 上限仍为 14.60%，古诗更高。系统定位仍是“检测 + 规则候选 + 必须人工校对”，不能宣称自动中文准确率；外部 3 页 CER 58.7% 仅为探索性诊断。
 2. **数据质量披露**：DSBI 官方训练/验证/测试均含同图异标冲突，官方测试指标偏高估且含重复页；论文中需与 data-analysis 的去重敏感性口径一并说明，不擅自重划。
-3. **工作区状态**：代码、测试、文档、新实验与脚本改动尚未 git commit；`var/api/app.db` 中仅保留业务数据且未纳入仓库；`models/`、`runs/` 等运行产物由 git 忽略但保留在工作区。
-4. **未做/待确认**：最终 git 提交与验收清单、论文/答辩材料、安装包、桌面前端/原生 App 等仍不在本轮范围内；`scripts/demo.py` 已在隔离临时工作区实测 24/24 通过（重新运行前需保证 `apps/web/dist` 已构建、生产模型归档与 `.venv` 可用）；高分辨率与合成基准都只是诊断实验，未用于重训、改阈值或替换正式测试集指标。
+3. **工作区状态**：阶段 6 的代码、测试、文档、新实验与脚本已按主题提交；`var/api/app.db` 中仅保留初始业务数据（管理员 1 个、内置教材 3 篇、对照表 63 条、设置 2 条，其余业务表为空）且未纳入仓库；`models/`、`runs/` 等运行产物由 git 忽略但保留在工作区。阶段 7 的一键启动脚本与文档另见第 7 节。
+4. **未做/待确认**：阶段 7 启动脚本、验收清单与文档已完成并提交（见第 7 节），**最终人工验收**由使用者按验收清单在真实电脑与手机上执行并记录；论文/答辩材料、安装包、桌面前端/原生 App 等仍不在项目范围内；`scripts/demo.py` 已在隔离临时工作区实测 24/24 通过（重新运行前需保证 `apps/web/dist` 已构建、生产模型归档与 `.venv` 可用）；高分辨率与合成基准都只是诊断实验，未用于重训、改阈值或替换正式测试集指标。
+
+## 阶段 7：文档、验收与收尾（2026-12-30）
+
+### 7.1 一键启动、验收清单与文档口径收尾
+
+- **Windows 一键启动**：新增 `start_web.cmd`（双击入口）与 `scripts/start_web.ps1`。脚本定位仓库根目录，检查 `uv`；缺少 `.venv\Scripts\python.exe` 时自动 `uv sync`；缺少 `apps/web/dist/index.html` 时在 `apps/web` 执行 `npm install`（无 `node_modules` 时）与 `npm run build`；随后打印本机地址、枚举非回环/非链路本地 IPv4 的局域网地址、默认管理员说明，并执行 `uv run --no-sync odp web serve --host <BindHost> --port <Port>`（默认 `0.0.0.0:8000`，支持 `-Port`、`-BindHost`）。脚本只使用 ASCII 消息，避免 Windows PowerShell 5.1 的 UTF-8 无 BOM 解析问题。
+- **最终验收清单**：新增 [docs/acceptance-checklist.md](acceptance-checklist.md)，包含验收前准备与从干净环境启动、八项核心功能逐项操作/预期与页面接口对照、权限与异常边界、自动化复现命令、指标/数据质量/范围口径限制、人工验收签字表和问题记录表。
+- **README**：重写第 5 行状态摘要；新增“快速开始（Windows 一键启动）”与常见问题、“角色权限一览”；补充一键脚本与验收清单到目录结构；更新 `eval run` 注释与“必须知道的使用边界”⑥，不再保留“审计补丁尚未提交 / demo 最终验收前需实际运行 / 最终验收待完成”的过时状态；`tests/web` 保持 **58 个测试函数 / 11 个文件**（实测）。
+- **文档索引与设计口径**：`docs/README.md` 更新 `model-and-eval.md` 描述、加入 `acceptance-checklist.md` 索引与阅读顺序；`docs/design/model-and-eval.md` §3 将“测试只评估一次”改为“同一归档模型评估一次后拒绝再次评估 + 正式测试集累计两次后冻结（详见 §8）”。
+- **前端文案**：`apps/web/src/views/SettingsView.vue` 中默认口径、测试集卡片标签与空数据提示不再声称“测试集仅评估一次”，改为“测试集已冻结，不参与模型选择或阈值调参；修改运行时阈值不会自动重评测试集”；`SettingsView.test.ts` 的模型卡 note 夹具同步。
+
+### 7.2 一键启动脚本隔离实测
+
+- 实测方式：在系统临时目录新建隔离工作区 `C:\Users\guojihuanjing\AppData\Local\Temp\odp-stage7-start-20261230-183555`，用 `uv run --no-sync odp init` 初始化并复制 `models/dsbi/braille-yolo`、`configs/models.yaml`、`apps/web/dist`；设置 `ODP_HOME` 指向隔离工作区与测试用管理员环境变量后执行 `cmd.exe /c start_web.cmd -Port 8137`，不触碰真实 `var/api/app.db`。
+- 结果：脚本退出前输出 `Local URL: http://127.0.0.1:8137/`、`LAN URL: http://10.104.113.208:8137/`（运行时以实际网卡为准）与默认管理员提示；真实打印“已创建默认管理员账号（verify_admin…）”“生产模型：models/dsbi/braille-yolo；当前置信度阈值：0.15”；`GET /api/health` 返回 200 `{"status":"ok","service":"odplatform-web","version":"0.2.0"}`；`GET /` 返回 200、552 字节且包含 `assets/index-*.js`（由同一服务托管前端首页）。验证后已终止整个进程树，隔离工作区保留在临时目录。
+
+### 7.3 原始数据只读哈希核对（DSBI / Angelina）
+
+- 对比源：`../毕设需要/DSBI-master/DSBI-master`（`data/` 加根目录 `train.txt`/`test.txt`）与 `data/raw/dsbi`；`../毕设需要/AngelinaDataset-master/AngelinaDataset-master` 与 `data/raw/angelina`。逐文件计算 SHA-256：
+  - **DSBI**：工作区 574 个文件全部参与比对，574 个与源完全一致、0 个不同、0 个缺失（含 `splits/train.txt`、`splits/test.txt` 对应源根目录同名划分文件）。源目录最新写入时间 `2026-12-28 09:59:55`，工作区副本 `2026-12-28 09:59:54`。
+  - **Angelina**：工作区 1008 个文件全部参与比对，1008 个与源完全一致、0 个不同、0 个缺失。源目录最新写入时间 `2026-12-29 10:39:33`，工作区副本 `2026-12-07 14:38:49`。
+- 两份源数据与工作区读取副本均无 2026-12-30 的写入，本轮未修改原始 DSBI/Angelina 文件或官方划分；`data/processed/`、`runs/` 为派生运行产物。
+
+### 7.4 最终自动化复核（2026-12-30，全部改动之后）
+
+```text
+uv run --no-sync ruff format --check   →  234 files already formatted
+uv run --no-sync ruff check            →  All checks passed!
+uv run --no-sync pytest -q             →  873 passed, 3 skipped, 2 warnings in 126.16s
+cd apps/web && npm test -- --run       →  Vitest 12 个测试文件、67 项通过（3.71s）
+cd apps/web && npm run build           →  vue-tsc --noEmit 与 vite build 成功（540ms；dist/index.html 0.55kB、CSS 173.80kB、JS 426.09kB）
+uv run --no-sync python scripts/demo.py --port 8766 →  24/24 项通过、0 项失败，退出码 0
+```
+
+- `pytest` 的 3 个 skipped 为 Windows 创建软链接权限限制的既有用例（`tests/common/test_paths.py`、`tests/reset/test_clean.py`、`tests/reset/test_plan.py`），2 个 warnings 为依赖弃用提示，不影响结果。
+- 隔离演示工作区 `C:\Users\guojihuanjing\AppData\Local\Temp\odp-stage6-demo-20261230-183904`，报告 `demo-report.md`；该次演示使用重新构建后的 `apps/web/dist`、真实生产模型与真实 DSBI 页面，识别、校对、重识别、作业批改、统计、TXT/Word/标注图 ZIP 与四类媒体读取断言全部通过；真实业务库未写入。
+
+### 7.5 提交与最终状态
+
+- 阶段 7 按主题提交为 3 次：`fix(web-ui): 统一测试集冻结口径文案`、`feat(scripts): 增加 Windows 一键启动脚本`、`docs: 增加验收清单并同步阶段七文档`（提交号见 `git log --oneline`）；提交后工作区保持干净，`git status --short` 无输出；提交前执行 `git diff --check`。
+- 阶段 6 的六次提交（数据质检重复图检查、构图预检、实验与基线配置、Web 审计后端与日志/日期筛选、Web 前端交互与日志/筛选、演示脚本与文档）历史记录保留在 git，详见 `git log --oneline`。`var/api/app.db` 经清理后仅有初始化数据且未入库；`models/`、`runs/`、`mlruns/`、`mlflow.db` 等保留在工作区并被忽略。
+
+### 7.6 待使用者完成：最终人工验收
+
+1. 在验收电脑上双击 `start_web.cmd`，记录本机与手机地址；按 [acceptance-checklist.md](acceptance-checklist.md) §2 逐项完成八项核心功能（建议准备清晰真实盲文页、空白图、普通文字图各一张，以及电脑与同一 WiFi 下的手机浏览器）。
+2. 按 §3 检查未登录、教师越权、非法阈值/分数/错行号、空白/缺边上传、改密后旧令牌失效与重启后数据留存。
+3. 在 §6 填写验收日期、环境、通过情况并签字；发现问题记入 §7（复现步骤、期望/实际、修复提交与回归结果），修复后回归。
+4. 按 `项目流程.md`，最终验收演示需在 2027-01-11 24:00 前完成；验收前不需要再训练、调阈值或评估正式测试集，也不要手工删除 `var/`。若需要“干净演示数据”，请按验收清单 §1 使用新副本或新的 `ODP_HOME` 启动，而不是删除当前业务库。
+5. 仍不在项目范围内、无需为此补做：论文/答辩题库、安装包、桌面前端/原生 App/小程序、实时取景画框、D10 容器化、修改 YOLO 结构或消融实验。

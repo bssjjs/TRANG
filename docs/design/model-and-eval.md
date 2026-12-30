@@ -31,7 +31,7 @@
   - `model.json`：机器可读模型卡（来源、来源训练运行的 MLflow run_id/tracking URI、划分哈希、类别表、训练配置、验证指标、阈值、文件 SHA-256、测试记录占位等）；
   - `README.md`：人可读模型卡（概览、来源 MLflow run、验证指标、阈值、测试结果、门槛、数据与测试协议、文件清单、限制）。
 - 别名：`configs/models.yaml` 的 `aliases`（默认 `production -> braille-yolo`、`latest -> braille-yolo`）写入 `models/<dataset>/aliases.json`；`resolve_model_ref` 支持别名、模型名和训练 run_id，训练 run_id 仅在已归档时才能解析为模型用于测试评估。
-- 重新归档：旧档案的测试记录会保留（若已存在），但测试只评估一次，归档后不再用测试集挑选/调参。
+- 重新归档：旧档案的测试记录会保留（若已存在）；同一归档模型评估一次后拒绝再次评估，归档后不再用测试集挑选/调参。测试集累计使用次数与冻结口径见本文件 §8：正式 DSBI 测试集累计评估两次后已冻结，不再用于训练、调参、阈值选择或评估。
 
 ## 4. 置信度阈值（验证集选择）
 
