@@ -22,7 +22,7 @@ from odplatform.common.fileio import atomic_write_text, link_or_copy, read_json,
 from odplatform.common.paths import NO_DATASET, area_dir
 from odplatform.common.run import start_run
 
-IMAGE_SUFFIXES = {".jpg", ".jpeg", ".png", ".bmp"}
+IMAGE_SUFFIXES = {".jpg", ".jpeg", ".png", ".bmp", ".webp", ".tif", ".tiff"}
 PREPROCESS_SCHEMA = "odp.braille.preprocess.v1"
 TRANSCRIBE_SCHEMA = "odp.braille.transcribe.v1"
 
@@ -127,7 +127,7 @@ def _collect_images(source: Path, *, recursive: bool) -> list[tuple[str, Path]]:
         if target.suffix.lower() not in IMAGE_SUFFIXES:
             raise BrailleInputError(
                 f"不支持的图片格式：{target.suffix or '无扩展名'}",
-                hint="请提供 JPG / JPEG / PNG / BMP 图片",
+                hint="请提供 JPG / JPEG / PNG / BMP / WEBP / TIFF 图片",
             )
         return [(target.name, target)]
     if not target.is_dir():
@@ -144,7 +144,7 @@ def _collect_images(source: Path, *, recursive: bool) -> list[tuple[str, Path]]:
     if not found:
         raise BrailleInputError(
             f"目录中没有可处理的图片：{target}",
-            hint="目录里需要 JPG / JPEG / PNG / BMP 文件；子目录图片请加 --recursive",
+            hint="目录里需要 JPG / JPEG / PNG / BMP / WEBP / TIFF 文件；子目录图片请加 --recursive",
         )
     return found
 
@@ -416,7 +416,8 @@ def _transcribe_markdown(
         "## 方法与限制",
         "",
         "- 规则表按现行盲文声母/韵母表、声调、数字符号、常见简写与零声母拼写实现；g/k/h 在 i/ü 前变读 j/q/x，e/o 按声母区分。",
-        "- 仅 `(5,)` 逗号经过样本上下文核对；`(5,6)` 句号属于初步映射，会标为可疑；其余未核实的点位模式不猜测，输出 `〔?〕` 并标为可疑。",
+        "- 规则表按现行盲文声母/韵母/声调、数字、拉丁字母与常用标点实现；`(5,)+(2,3)` 句号、`(5,6)` 分号、`(5,)` 逗号、`(4,)` 顿号、`(5,3)` 问号、`(5,6,2)` 叹号、圆括号与书名号等已确认；省略号与成对引号按规范重复规则解析。",
+        "- `(3,6)` 暂作静默标记兼容，自动转写跳过、不输出冒号；破折号与方头括号等初步映射会标为可疑；未收录的 `(4,6)` 等点位模式不猜测，输出 `〔?〕` 并标为可疑。",
         "- 中文候选用本地 jieba 词频与 pypinyin 声调构建词级索引，按原图行逐行做 Viterbi 选词选字；遇到“是一/诗”“的晚/短”等同音或省写切分时，会在整句候选里比较声调与词频。",
         "- 教材词句通过 preferred_phrases 参与整句评分并提高对应写法权重；未知拼音或词频过低的候选会标为可疑，仍需人工校对。",
         "- 本报告不声称汉字准确率；仅凭 DSBI 图像与现行盲文规则无法消除同音字歧义和标点缺失。",

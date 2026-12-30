@@ -3,7 +3,7 @@ import { computed, onBeforeUnmount, onMounted, reactive, ref } from 'vue'
 import { ApiError, api, errorHint, errorMessage } from '../api'
 import { navigate } from '../router'
 import { toast } from '../ui'
-import { formatDateTime } from '../util'
+import { formatDateTime, formatThreshold } from '../util'
 import {
   recognitionStatusLabel,
   recognitionStatusTone,
@@ -25,6 +25,7 @@ import EmptyState from '../components/EmptyState.vue'
 
 const MAX_BYTES = 20 * 1024 * 1024
 const ALLOWED_TYPES = ['image/jpeg', 'image/png', 'image/bmp', 'image/webp']
+const STUDENT_OPTION_LIMIT = 500
 
 const fileInput = ref<HTMLInputElement | null>(null)
 const cameraInput = ref<HTMLInputElement | null>(null)
@@ -46,8 +47,20 @@ const form = reactive({
 })
 
 const students = ref<Student[]>([])
+const studentsTotal = ref(0)
 const textbooks = ref<Textbook[]>([])
 const model = ref<ModelInfo | null>(null)
+type OptionKey = 'students' | 'textbooks' | 'model'
+const optionLoading = reactive<Record<OptionKey, boolean>>({
+  students: false,
+  textbooks: false,
+  model: false,
+})
+const optionErrors = reactive<Record<OptionKey, string>>({
+  students: '',
+  textbooks: '',
+  model: '',
+})
 
 const records = ref<RecognitionSummary[]>([])
 const total = ref(0)
@@ -67,10 +80,9 @@ const effectiveThreshold = computed<number | null>(() => {
   const parsed = Number(raw)
   return Number.isFinite(parsed) ? parsed : null
 })
-const effectiveThresholdLabel = computed(() =>
-  effectiveThreshold.value === null ? '—' : effectiveThreshold.value.toFixed(2),
-)
+const effectiveThresholdLabel = computed(() => formatThreshold(effectiveThreshold.value))
 const selectedStudent = computed(() => students.value.find((item) => item.id === form.student_id) || null)
+const studentsTruncated = computed(() => studentsTotal.value > students.value.length)
 const canSubmit = computed(() => Boolean(selectedFile.value) && !submitting.value)
 const activeFilterCount = computed(() => [filters.q, filters.status, filters.review_status].filter(Boolean).length)
 
@@ -112,6 +124,19 @@ function acceptFile(file: File | null | undefined) {
 function onPick(event: Event) {
   const input = event.target as HTMLInputElement
   acceptFile(input.files?.[0])
+}
+
+function openFilePicker() {
+  if (submitting.value || !fileInput.value) return
+  // 先清空，保证再次选择同一个文件时也会触发 change 事件
+  fileInput.value.value = ''
+  fileInput.value.click()
+}
+
+function openCamera() {
+  if (submitting.value || !cameraInput.value) return
+  cameraInput.value.value = ''
+  cameraInput.value.click()
 }
 
 function onDrop(event: DragEvent) {
@@ -239,15 +264,53 @@ function resetFilters() {
   loadRecords(true)
 }
 
+function optionErrorText(error: unknown): string {
+  const hint = errorHint(error)
+  return hint ? `${errorMessage(error)}：${hint}` : errorMessage(error)
+}
+
+async function loadStudents() {
+  optionLoading.students = true
+  optionErrors.students = ''
+  try {
+    const data = await api.get<Page<Student>>(`/students?limit=${STUDENT_OPTION_LIMIT}&offset=0`)
+    students.value = Array.isArray(data?.items) ? data.items : []
+    studentsTotal.value = typeof data?.total === 'number' ? data.total : students.value.length
+  } catch (error) {
+    optionErrors.students = optionErrorText(error)
+  } finally {
+    optionLoading.students = false
+  }
+}
+
+async function loadTextbooks() {
+  optionLoading.textbooks = true
+  optionErrors.textbooks = ''
+  try {
+    const data = await api.get<{ items: Textbook[]; total: number }>('/textbooks')
+    textbooks.value = (Array.isArray(data?.items) ? data.items : []).filter((item) => item.is_active)
+  } catch (error) {
+    optionErrors.textbooks = optionErrorText(error)
+  } finally {
+    optionLoading.textbooks = false
+  }
+}
+
+async function loadModel() {
+  optionLoading.model = true
+  optionErrors.model = ''
+  try {
+    model.value = await api.get<ModelInfo>('/system/model')
+  } catch (error) {
+    optionErrors.model = optionErrorText(error)
+  } finally {
+    optionLoading.model = false
+  }
+}
+
 async function loadOptions() {
-  const [studentsRes, booksRes, modelRes] = await Promise.allSettled([
-    api.get<Page<Student>>('/students?limit=500&offset=0'),
-    api.get<{ items: Textbook[]; total: number }>('/textbooks'),
-    api.get<ModelInfo>('/system/model'),
-  ])
-  if (studentsRes.status === 'fulfilled') students.value = studentsRes.value.items
-  if (booksRes.status === 'fulfilled') textbooks.value = booksRes.value.items.filter((item) => item.is_active)
-  if (modelRes.status === 'fulfilled') model.value = modelRes.value
+  // 三项互不阻塞：任一失败不影响其它项已成功加载的数据，失败项可单独重试
+  await Promise.allSettled([loadStudents(), loadTextbooks(), loadModel()])
 }
 
 onMounted(() => {
@@ -325,11 +388,11 @@ onBeforeUnmount(() => {
             <h3>把盲文作业放进来</h3>
             <p class="drop-hint">拖拽图片到这里，或选择下面的上传方式</p>
             <div class="drop-actions">
-              <button class="btn btn-primary" type="button" :disabled="submitting" @click="cameraInput?.click()">
+              <button class="btn btn-primary" type="button" :disabled="submitting" @click="openCamera">
                 <AppIcon name="camera" :size="17" />
                 拍照 / 调用相机
               </button>
-              <button class="btn btn-soft" type="button" :disabled="submitting" @click="fileInput?.click()">
+              <button class="btn btn-soft" type="button" :disabled="submitting" @click="openFilePicker">
                 <AppIcon name="image" :size="17" />
                 从相册选择
               </button>
@@ -343,12 +406,16 @@ onBeforeUnmount(() => {
               <div class="preview-meta">
                 <div class="preview-name">
                   <strong>{{ selectedFile?.name }}</strong>
-                  <span>{{ selectedFile ? (selectedFile.size / 1024 / 1024).toFixed(2) : '' }} MB · 点击重新选择图片</span>
+                  <span>{{ selectedFile ? (selectedFile.size / 1024 / 1024).toFixed(2) : '' }} MB · 可重拍或从相册更换</span>
                 </div>
                 <div class="preview-actions">
-                  <button class="btn btn-sm btn-soft" type="button" :disabled="submitting" @click="fileInput?.click()">
-                    <AppIcon name="refresh" :size="15" />
-                    更换
+                  <button class="btn btn-sm btn-primary" type="button" :disabled="submitting" @click="openCamera">
+                    <AppIcon name="camera" :size="15" />
+                    重拍
+                  </button>
+                  <button class="btn btn-sm btn-soft" type="button" :disabled="submitting" @click="openFilePicker">
+                    <AppIcon name="image" :size="15" />
+                    更换 / 相册
                   </button>
                   <button class="btn btn-sm btn-ghost" type="button" :disabled="submitting" @click="removeFile">
                     <AppIcon name="trash" :size="15" />
@@ -393,15 +460,29 @@ onBeforeUnmount(() => {
               <span>关联学生（可选）</span>
               <div class="select-wrap">
                 <select v-model="form.student_id" :disabled="submitting || students.length === 0">
-                  <option value="">稍后归档 · 暂不关联</option>
+                  <option value="">{{ optionLoading.students ? '正在加载学生…' : '稍后归档 · 暂不关联' }}</option>
                   <option v-for="student in students" :key="student.id" :value="student.id">
                     {{ student.name }} · {{ student.class_name || '未填班级' }}{{ student.student_no ? ` · ${student.student_no}` : '' }}
                   </option>
                 </select>
               </div>
-              <small v-if="students.length === 0">还没有学生资料，可在“学生管理”中先添加。</small>
-              <small v-else-if="selectedStudent">识别结果将直接归入 {{ selectedStudent.name }} 的档案。</small>
-              <small v-else>可等校对完成后再决定归入哪份作业。</small>
+              <p v-if="optionErrors.students" class="option-error" role="alert">
+                <AppIcon name="alert" :size="14" />
+                <span>学生列表加载失败：{{ optionErrors.students }}</span>
+                <button class="link-btn" type="button" :disabled="optionLoading.students" @click="loadStudents">
+                  {{ optionLoading.students ? '正在重试…' : '重试' }}
+                </button>
+              </p>
+              <template v-else>
+                <small v-if="optionLoading.students && students.length === 0">正在加载学生列表…</small>
+                <small v-else-if="students.length === 0">还没有学生资料，可在“学生管理”中先添加。</small>
+                <small v-else-if="selectedStudent">识别结果将直接归入 {{ selectedStudent.name }} 的档案。</small>
+                <small v-else>可等校对完成后再决定归入哪份作业。</small>
+                <small v-if="studentsTruncated && !optionLoading.students" class="option-warn">
+                  <AppIcon name="info" :size="14" />
+                  仅显示前 {{ students.length }} 名学生（共 {{ studentsTotal }} 人），更多学生请到“学生管理”查看。
+                </small>
+              </template>
             </label>
           </div>
 
@@ -428,6 +509,14 @@ onBeforeUnmount(() => {
                   <option v-for="book in textbooks" :key="book.id" :value="book.id">{{ book.title }}</option>
                 </select>
               </div>
+              <p v-if="optionErrors.textbooks" class="option-error" role="alert">
+                <AppIcon name="alert" :size="14" />
+                <span>教材列表加载失败：{{ optionErrors.textbooks }}</span>
+                <button class="link-btn" type="button" :disabled="optionLoading.textbooks" @click="loadTextbooks">
+                  {{ optionLoading.textbooks ? '正在重试…' : '重试' }}
+                </button>
+              </p>
+              <small v-else-if="optionLoading.textbooks && textbooks.length === 0">正在加载教材列表…</small>
               <small>{{ form.use_textbook ? '指定教材时优先参考该教材；不指定则使用收藏教材。教材只影响转写选词，不会替代盲符检测。' : '关闭后不加载教材短语，仍会按规则与通用词库转写。' }}</small>
             </div>
             <label class="field">
@@ -446,7 +535,15 @@ onBeforeUnmount(() => {
                 <button class="suffix-btn" type="button" :disabled="submitting || effectiveThreshold === null" @click="form.threshold = effectiveThresholdLabel">填入当前</button>
               </div>
               <small v-if="effectiveThreshold !== null">降低会检出更多盲符但可能增加误检；当前生效阈值 {{ effectiveThresholdLabel }}。</small>
-              <small v-else>当前没有可用的默认阈值，请手动填写（0.0001–1）。</small>
+              <small v-else-if="optionLoading.model">正在加载默认阈值…</small>
+              <small v-else-if="!optionErrors.model">当前没有可用的默认阈值，请手动填写（0.0001–1）。</small>
+              <p v-if="optionErrors.model" class="option-error" role="alert">
+                <AppIcon name="alert" :size="14" />
+                <span>模型信息加载失败：{{ optionErrors.model }}</span>
+                <button class="link-btn" type="button" :disabled="optionLoading.model" @click="loadModel">
+                  {{ optionLoading.model ? '正在重试…' : '重试' }}
+                </button>
+              </p>
             </label>
           </div>
 
@@ -563,7 +660,7 @@ onBeforeUnmount(() => {
         :description="activeFilterCount > 0 ? '换个关键词或清除筛选条件再看看。' : '在上方上传一张盲文作业照片，开始第一次识别。'"
       >
         <button v-if="activeFilterCount > 0" class="btn btn-soft btn-sm" type="button" @click="resetFilters">清除筛选</button>
-        <button v-else class="btn btn-primary btn-sm" type="button" @click="cameraInput?.click()">
+        <button v-else class="btn btn-primary btn-sm" type="button" @click="openCamera">
           <AppIcon name="camera" :size="15" />
           上传第一张
         </button>
@@ -571,36 +668,42 @@ onBeforeUnmount(() => {
 
       <template v-else>
         <div class="records-grid">
-          <article v-for="item in records" :key="item.id" class="card record-card" @click="navigate(`/recognitions/${item.id}`)">
-            <div class="record-thumb">
-              <AuthImage :src="item.images.original" :alt="item.title" />
-              <div class="record-thumb-top">
-                <span class="badge badge-dot" :class="`badge-${recognitionStatusTone(item.status)}`">{{ recognitionStatusLabel(item.status) }}</span>
-                <span class="record-id">#{{ item.id }}</span>
+          <article v-for="item in records" :key="item.id" class="card record-card">
+            <a
+              class="record-link"
+              :href="`#/recognitions/${item.id}`"
+              :aria-label="`查看识别记录 #${item.id}：${item.title || '未命名记录'}`"
+            >
+              <div class="record-thumb">
+                <AuthImage :src="item.images.original" :alt="item.title" />
+                <div class="record-thumb-top">
+                  <span class="badge badge-dot" :class="`badge-${recognitionStatusTone(item.status)}`">{{ recognitionStatusLabel(item.status) }}</span>
+                  <span class="record-id">#{{ item.id }}</span>
+                </div>
+                <div v-if="item.status === 'completed'" class="record-thumb-bottom">
+                  <span class="thumb-stat"><AppIcon name="braille" :size="13" /> {{ item.summary.line_count }} 行</span>
+                  <span v-if="item.summary.suspicious_lines > 0" class="thumb-stat is-warn"><AppIcon name="alert" :size="13" /> {{ item.summary.suspicious_lines }} 行可疑</span>
+                  <span v-else class="thumb-stat is-ok"><AppIcon name="check" :size="13" /> 无疑点</span>
+                </div>
               </div>
-              <div v-if="item.status === 'completed'" class="record-thumb-bottom">
-                <span class="thumb-stat"><AppIcon name="braille" :size="13" /> {{ item.summary.line_count }} 行</span>
-                <span v-if="item.summary.suspicious_lines > 0" class="thumb-stat is-warn"><AppIcon name="alert" :size="13" /> {{ item.summary.suspicious_lines }} 处可疑</span>
-                <span v-else class="thumb-stat is-ok"><AppIcon name="check" :size="13" /> 无疑点</span>
+              <div class="record-body">
+                <div class="record-title-row">
+                  <h3>{{ item.title }}</h3>
+                  <span class="badge" :class="`badge-${reviewStatusTone(item.review_status)}`">{{ reviewStatusLabel(item.review_status) }}</span>
+                </div>
+                <div class="record-meta">
+                  <span v-if="item.student"><AppIcon name="students" :size="13" /> {{ item.student.name }} · {{ item.student.class_name || '未填班级' }}</span>
+                  <span v-else><AppIcon name="clock" :size="13" /> 未关联学生</span>
+                  <span><AppIcon name="clock" :size="13" /> {{ formatDateTime(item.created_at) }}</span>
+                </div>
+                <div v-if="item.status === 'failed'" class="record-failed">{{ item.error_message || '识别失败，请检查图片后重新上传' }}</div>
+                <div v-else class="record-foot">
+                  <span class="record-level">阈值 {{ formatThreshold(item.threshold) }}</span>
+                  <span v-if="item.use_textbook" class="record-level"><AppIcon name="bookOpen" :size="12" /> 教材参考</span>
+                  <span class="record-go">查看与校对 <AppIcon name="arrowRight" :size="15" /></span>
+                </div>
               </div>
-            </div>
-            <div class="record-body">
-              <div class="record-title-row">
-                <h3>{{ item.title }}</h3>
-                <span class="badge" :class="`badge-${reviewStatusTone(item.review_status)}`">{{ reviewStatusLabel(item.review_status) }}</span>
-              </div>
-              <div class="record-meta">
-                <span v-if="item.student"><AppIcon name="students" :size="13" /> {{ item.student.name }} · {{ item.student.class_name || '未填班级' }}</span>
-                <span v-else><AppIcon name="clock" :size="13" /> 未关联学生</span>
-                <span><AppIcon name="clock" :size="13" /> {{ formatDateTime(item.created_at) }}</span>
-              </div>
-              <div v-if="item.status === 'failed'" class="record-failed">{{ item.error_message || '识别失败，请检查图片后重新上传' }}</div>
-              <div v-else class="record-foot">
-                <span class="record-level">阈值 {{ item.threshold.toFixed(2) }}</span>
-                <span v-if="item.use_textbook" class="record-level"><AppIcon name="bookOpen" :size="12" /> 教材参考</span>
-                <span class="record-go">查看与校对 <AppIcon name="arrowRight" :size="15" /></span>
-              </div>
-            </div>
+            </a>
           </article>
         </div>
         <div v-if="records.length < total" class="load-more-row">
@@ -827,7 +930,35 @@ onBeforeUnmount(() => {
 
 .preview-actions {
   display: flex;
+  flex-wrap: wrap;
   gap: 6px;
+}
+
+.option-error {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 6px;
+  margin: 0;
+  color: var(--danger);
+  font-size: 11.5px;
+  line-height: 1.6;
+}
+
+.option-error .link-btn {
+  font-size: 11.5px;
+}
+
+.option-warn {
+  display: inline-flex;
+  align-items: flex-start;
+  gap: 5px;
+  color: var(--amber);
+}
+
+.option-warn .app-icon {
+  flex-shrink: 0;
+  margin-top: 2px;
 }
 
 .upload-form {
@@ -1180,6 +1311,19 @@ onBeforeUnmount(() => {
   transform: translateY(-2px);
   border-color: rgba(47, 109, 86, 0.25);
   box-shadow: var(--shadow-md);
+}
+
+.record-link {
+  display: block;
+  height: 100%;
+  color: inherit;
+  text-decoration: none;
+  border-radius: 18px;
+}
+
+.record-link:focus-visible {
+  outline: 2px solid var(--green);
+  outline-offset: -2px;
 }
 
 .record-thumb {

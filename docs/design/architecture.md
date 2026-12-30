@@ -58,7 +58,7 @@
 | `odplatform.cli` | 已有 | `odp` 单一命令入口；现有 init/runs/reset/trash/data/train/model/eval/infer/braille/web 子命令 |
 | `src/odplatform/data/core` | 已有 | Sample/Box/Obj 统一表示、配置、图像/任务工具 |
 
-> D2 的 COCO 读写已于 2026-12-28 补齐；DSBI/Angelina 读取、划分与质检已于 2026-12-29 完成；阶段 2 已于 2026-12-29 完成：YOLO11n 对照、YOLO26n 对照、Angelina 辅助训练、生产模型 `braille-yolo` 归档与独立测试集评估一次。当前生产模型为 YOLO11n + Angelina train 辅助训练，验证集 mAP50 0.4922、测试集 mAP50 0.4682 / mAP50-95 0.3405；阶段 3 已完成：最小推理闭环（`odp infer run` + 重复框抑制）、预处理/质量校验、规则解码/中文候选、端到端流水线（`odp braille pipeline`）、人工校对（`proofread init/apply`）与 TXT/Word/标注图导出（`odp braille export`），详见 [braille.md](braille.md) 与 [progress.md](../progress.md) 3.1–3.4；**阶段 4 已完成**（提交 `da6d519`）：FastAPI + SQLite + 管理员/教师鉴权 + 31 个业务 API + 响应式 Web 11 个页面，真实模型桌面/手机 E2E 通过，详见 [progress.md](../progress.md) 阶段 4。**注意**：真实端到端自动转写文本质量仍不可验收，主要受上游推理误检影响；Web 的人工校对是必需步骤，不做准确率保证。
+> D2 的 COCO 读写已于 2026-12-28 补齐；DSBI/Angelina 读取、划分与质检已于 2026-12-29 完成；阶段 2 已于 2026-12-29 完成：YOLO11n 对照、YOLO26n 对照、Angelina 辅助训练、生产模型 `braille-yolo` 归档与独立测试集评估一次。当前生产模型为 YOLO11n + Angelina train 辅助训练，验证集 mAP50 0.4922、测试集 mAP50 0.4682 / mAP50-95 0.3405；阶段 3 已完成：最小推理闭环（`odp infer run` + 重复框抑制）、预处理/质量校验、规则解码/中文候选、端到端流水线（`odp braille pipeline`）、人工校对（`proofread init/apply`）与 TXT/Word/标注图导出（`odp braille export`），详见 [braille.md](braille.md) 与 [progress.md](../progress.md) 3.1–3.4；**阶段 4 已完成**（提交 `da6d519`）：FastAPI + SQLite + 管理员/教师鉴权 + 31 个业务 API + 响应式 Web 11 个页面，真实模型桌面/手机 E2E 通过；**阶段 5 已完成**（2026-12-30）：响应式 Web 八项功能收口，补齐 63 条对照表与数字/标点/字母解码、识别详情盲符框坐标联动、教材来源、作业日期筛选、分页检索、加载失败重试、移动端/键盘无障碍、前后端数值统一与前端 Vitest；全量 `pytest 826 passed, 3 skipped`、Vitest 10 项、真实模型浏览器 E2E 25 项通过，详见 [progress.md](../progress.md) 阶段 5。**注意**：真实端到端自动转写文本质量仍不可验收，主要受上游推理误检影响；Web 的人工校对是必需步骤，不做准确率保证。
 
 ### 3.2 盲文领域模块（阶段 3 已落地部分）
 
@@ -66,24 +66,24 @@
 | --- | --- | --- |
 | `data/sources`（读取器/转换） | 已有（阶段 1） | DSBI、Angelina 读取为统一 `Sample`；盲符框 → 63 类 YOLO 标注 |
 | `braille/preprocess` | 已有（阶段 3 第 2 步） | 灰度、去噪、倾斜校正（中央区域 + 极性感知投影）、CLAHE、凸点增强、二值化；质量评估与重拍提示指标 |
-| `braille/decode` | 已有（阶段 3 第 3 步） | 盲符类别 → 现行盲文音节/声调/数字/标点；简写、变读、省写切分与可疑标记 |
+| `braille/decode` | 已有（阶段 3 第 3 步，阶段 5 扩展） | 盲符类别 → 现行盲文音节/声调/数字/标点/拉丁字母；简写、变读、省写切分；数字串、多格标点最长匹配与大小写字母上下文；未确认项输出占位并标可疑 |
 | `braille/chinese` | 已有（阶段 3 第 3 步） | 本地 jieba 词频 + pypinyin 声调词级索引，逐行 Viterbi 中文候选；教材偏好词句加权、可疑原因 |
 | `braille/pipeline` | 已有（阶段 3 收口） | 一次命令顺序调用预处理→推理→转写→校对模板→导出，各阶段各自写入独立 ODP 运行；平台禁止嵌套运行，流水线本身不另建父运行目录；任一阶段抛错时保留已完成阶段并向上报错 |
 | `braille/proofread` | 已有（阶段 3 收口） | 生成逐图/逐行可编辑校对模板；严格校验后保存人工修改与图片备注为 `reviewed` 运行（`reviewed.json`、`corrected.txt`、`report.md`） |
 | `braille/export` | 已有（阶段 3 收口） | 从 `proofread`/`reviewed` 运行导出 TXT、Word（.docx）与标注图；写入稿件状态、备注、修改记录与产物清单 |
-| 教材库（`web.textbooks`） | 已有（阶段 4） | 3 篇自编/公开来源内置教材、检索/收藏、61 条盲文对照表（声母/韵母/声调/部分标点，尚不完整）；教材词句按收藏接入转写加权 |
+| 教材库（`web.textbooks`） | 已有（阶段 4，阶段 5 完善） | 3 篇内置公版教材（《静夜思》《春晓》《登鹳雀楼》，含来源字段）、检索/收藏、63 条盲文对照表（声母/韵母/声调/数字/标点/拉丁字母，含来源与确认状态）；教材词句按收藏接入转写加权 |
 | 批改/统计（`web.assignments`、`web.statistics`、`web.exporting`） | 已有（阶段 4） | 管理员/教师作业多页、批改结果与 10 种错点（系统识别问题 vs 学生书写问题分开）、统计、TXT/Word/标注图 ZIP 导出 |
 
 设计细节、规则表、真实运行与限制见 [braille.md](braille.md)。
 
 ### 3.3 后端与前端（阶段 4 已实现）
 
-- **后端**：FastAPI 应用 `src/odplatform/web/`，SQLite 数据库（`var/api/app.db`，表含 `users/settings/students/textbooks/textbook_favorites/braille_reference/recognitions/assignments/assignment_pages/gradings/grading_errors/exports`，首次启动自动建表/版本迁移并播种默认管理员、3 篇内置教材与 61 条对照）。上传原图、标注图、增强/二值图与导出文件均保存在受保护的 `var/api/` 下（`paths.AREAS` 登记、`.gitignore` 忽略、`PROTECTED` 保护）。
+- **后端**：FastAPI 应用 `src/odplatform/web/`，SQLite 数据库（`var/api/app.db`，表含 `users/settings/students/textbooks/textbook_favorites/braille_reference/recognitions/assignments/assignment_pages/gradings/grading_errors/exports`，首次启动自动建表/版本迁移并播种默认管理员、3 篇内置教材与 63 条对照；`textbooks.source` 由版本迁移增补）。上传原图、标注图、增强/二值图与导出文件均保存在受保护的 `var/api/` 下（`paths.AREAS` 登记、`.gitignore` 忽略、`PROTECTED` 保护）。
 - **鉴权与 RBAC**：仅管理员/教师两种角色；bcrypt 密码哈希 + JWT（HS256，24h，`token_version` 失效机制），不开放注册；默认管理员 `admin` 首次登录强制改密；管理员可管理账号与阈值，教师可访问其余业务（设置页只读）。默认凭据可用 `ODP_ADMIN_USERNAME`、`ODP_ADMIN_PASSWORD`、`ODP_TOKEN_SECRET` 覆盖。
-- **识别链路**：`POST /api/recognitions` 上传 → 质量预检 → 预处理（灰度/去噪/CLAHE/倾斜校正/二值化）→ 真实 YOLO 推理（`infer.run_inference`，当前生效阈值）→ 规则转写/中文候选（教材词句加权）→ 保存原图/标注/增强/二值图与逐行结果；支持详情修改（逐行文本/备注/人工校对标记）、鉴权媒体获取与复用原图重新识别。教材词句通过收藏教材的标题/正文句子传入 `braille.chinese`。
-- **前端**：`apps/web/`，Vue 3 + TypeScript + Vite，无额外 UI 框架；墨绿/米白/暖金“点读”视觉与移动端优先响应式布局。页面：登录/首登改密/无权限、工作台、盲文识别（拖拽/文件选择 + 手机拍照/相册两个 `capture` 输入）、识别详情与校对（原图/标注/增强/二值四视图、逐行编辑、可疑提示、重新识别）、批改记录、作业批改（多页、批改结果、错点增删改、预览、导出与下载）、教材与对照、学生管理、统计与导出、账号管理（仅管理员）、模型与设置。
+- **识别链路**：`POST /api/recognitions` 上传 → 质量预检 → 预处理（灰度/去噪/CLAHE/倾斜校正/二值化）→ 真实 YOLO 推理（`infer.run_inference`，当前生效阈值）→ 规则转写/中文候选（教材词句加权）→ 保存原图/标注/增强/二值图与逐行结果；同时保留推理 `detections` 与图像宽高，详情接口输出 token `cells`/`box`/`cell_boxes` 与行 `boxes`/`line_box`；支持详情修改（逐行文本/备注/人工校对标记）、鉴权媒体获取与复用原图重新识别。教材词句通过收藏教材的标题/正文句子传入 `braille.chinese`。
+- **前端**：`apps/web/`，Vue 3 + TypeScript + Vite，无额外 UI 框架；墨绿/米白/暖金“点读”视觉与移动端优先响应式布局。页面：登录/首登改密/无权限、工作台、盲文识别（拖拽/文件选择 + 手机拍照 `capture` 与普通相册输入，预览后可重拍/更换）、识别详情与校对（原图/标注/增强/二值四视图、逐行编辑、可疑提示、行/词/盲符框坐标联动与点读缩放、重新识别）、批改记录（布置日期筛选）、作业批改（多页、服务端检索分页、批改结果、错点增删改、预览、导出与下载）、教材与对照（来源与 63 条规则表）、学生管理、统计与导出、账号管理（仅管理员）、模型与设置。
 - **启动与部署**：`odp web serve --host 127.0.0.1 --port 8000` 启动后端并同源托管 `apps/web/dist`（手机局域网访问用 `--host 0.0.0.0`）；接口文档 `/docs`、健康检查 `/api/health`。前端修改后 `cd apps/web && npm run build` 重建。
-- **测试与验收**：`tests/web/` 13 个测试覆盖鉴权/首登改密/令牌失效/RBAC/学生/教材/识别/人工校对/作业/批改/错点/统计/导出与错误格式；全量 `uv run pytest -q` 为 **740 passed, 3 skipped**；真实生产模型桌面与手机 E2E 记录见 [progress.md](../progress.md) 阶段 4.6。
+- **测试与验收**：`tests/web/` 现有 42 个测试函数，覆盖鉴权/首登改密/令牌失效/RBAC/学生/教材/识别/人工校对/作业/批改/错点/统计/导出与错误格式，以及阶段 5 新增的坐标几何、63 条对照表、教材来源、作业日期筛选与导出分数格式；全量 `uv run pytest -q` 为 **826 passed, 3 skipped**；前端 `npm test` 为 Vitest 10 项（格式化与识别详情联动逻辑），`npm run build` 通过；真实生产模型桌面与手机 25 项 E2E 记录见 [progress.md](../progress.md) 阶段 5.3。
 
 ### 3.4 实验追踪（MLflow）
 
@@ -103,7 +103,7 @@
 | 2 YOLO 训练与对比 | 训练 YOLO11n/YOLO26n，评估验证集，保存模型和指标，选优 | 真实权重、训练日志、评估结果、模型信息；对比表可复现 |
 | 3 D5–D8 平台链路 | 已完成：`odp infer run`（含重复框抑制）、`odp braille preprocess`、`odp braille transcribe`、`odp braille pipeline`、`odp braille proofread init/apply`、`odp braille export` 已实现并留真实运行记录 | 平台命令可跑通并留运行记录；预处理、推理、规则转写、人工校对与 TXT/Word/标注图导出可复核；端到端自动文本质量受检测误检限制，校对为必需步骤 |
 | 4 后端/数据库/权限/中文 | **已完成**（`da6d519`）：FastAPI、SQLite、管理员/教师 RBAC、上传/识别/校对/批改/教材/统计导出接口；教材词句接入转写加权（预处理/解码/中文候选复用阶段 3） | `tests/web` 13 项通过；全量 740 passed / 3 skipped；真实模型 E2E 通过 |
-| 5 响应式 Web | **已实现并通过真实联调**：桌面+手机页面；拍照/相册/上传、识别与校对、作业批改、教材库、统计/导出、模型卡与设置、管理员账号管理 | 桌面 1440px 与手机 390×844 浏览器实测；核心八项功能含真实模型链路可走通（自动转写质量限制见阶段 4.7） |
+| 5 响应式 Web | **已完成**：桌面+手机页面；拍照/相册/上传、识别与校对（含行/词/盲符框坐标联动与点读缩放）、63 条规则表与数字/标点/字母解码、教材来源、作业日期筛选与分页检索、加载失败重试、焦点与键盘无障碍、统计/导出、模型卡与设置、管理员账号管理 | 全量 `pytest 826 passed / 3 skipped`、Vitest 10 项、`npm run typecheck/build` 通过；Chromium 1440px 与 390×844 共 25 项 E2E 通过；自动转写质量边界见阶段 5.6 |
 | 6 联调/测试/演示 | **进行中**：真实模型端到端联调、里程碑测试与回归已完成；完整演示脚本与可重复演示数据收尾待做 | 完整演示脚本跑通（待完成）；自动化测试已覆盖关键路径 |
 | 7 文档/验收/收尾 | **进行中**：阶段 0–4 文档、README、架构与设计文档同步更新；最终验收清单与收尾待做 | 用户按清单验收（待完成）；工作区干净、可复现 |
 

@@ -184,6 +184,8 @@ def test_recognition_upload_review_media_list_and_rerun(
     assert result["title"] == "第一页"
     assert result["student"]["name"] == "小明"
     assert result["threshold"] == 0.25
+    assert result["width"] == 640
+    assert result["height"] == 480
     assert result["images"]["original"] == f"/api/recognitions/{result['id']}/media/original"
     assert result["images"]["annotated"] == f"/api/recognitions/{result['id']}/media/annotated"
     assert result["summary"] == {
@@ -194,7 +196,15 @@ def test_recognition_upload_review_media_list_and_rerun(
         "char_count": 12,
     }
     assert result["lines"][1]["suspicious"] is True
-    assert result["lines"][1]["suspicious_tokens"][0]["text"] == "鸟"
+    suspicious = result["lines"][1]["suspicious_tokens"][0]
+    assert suspicious["text"] == "鸟"
+    assert suspicious["char_start"] == 6
+    assert suspicious["char_end"] == 7
+    assert suspicious["box"] == [190.0, 80.0, 210.0, 110.0]
+    assert suspicious["cell_boxes"][0]["cell"] == 11
+    assert len(result["lines"][1]["boxes"]) == 7
+    assert result["lines"][1]["line_box"] == [10.0, 80.0, 210.0, 110.0]
+    assert result["lines"][0]["suspicious_tokens"] == []
     calls = fake_pipeline["calls"]
     assert len(calls) == 1
     assert calls[0]["threshold"] == 0.25
@@ -224,6 +234,8 @@ def test_recognition_upload_review_media_list_and_rerun(
     assert body["lines"][1]["text"] == "假如我是一只小鸟"
     assert body["lines"][1]["original"] == "假如我是一只鸟"
     assert body["lines"][1]["changed"] is True
+    assert body["lines"][1]["line_box"] == [10.0, 80.0, 210.0, 110.0]
+    assert body["lines"][1]["suspicious_tokens"][0]["box"] == [190.0, 80.0, 210.0, 110.0]
     assert body["summary"]["changed_lines"] == 1
     assert body["summary"]["char_count"] == 13
 

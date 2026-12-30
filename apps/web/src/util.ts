@@ -32,9 +32,16 @@ export function formatPercent(value: number | null | undefined, digits = 1): str
   return `${(value * 100).toFixed(digits)}%`
 }
 
+export function formatThreshold(value: unknown): string {
+  if (value === null || value === undefined || value === '') return '—'
+  const parsed = typeof value === 'number' ? value : Number(value)
+  if (!Number.isFinite(parsed)) return '—'
+  return String(Number(parsed.toFixed(4)))
+}
+
 export function formatScore(value: number | null | undefined): string {
   if (value === null || value === undefined || !Number.isFinite(value)) return '—'
-  return Number.isInteger(value) ? String(value) : value.toFixed(1)
+  return String(Number(value.toFixed(2)))
 }
 
 export function initialOf(name: string | null | undefined): string {

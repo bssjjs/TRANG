@@ -177,6 +177,8 @@ const STUDENT_COLUMNS: StudentColumn[] = [
   { key: 'student_errors', label: '学生错点', numeric: true },
 ]
 
+const STUDENT_OPTION_LIMIT = 500
+
 /* ------------------------------ 筛选条件 ------------------------------ */
 
 const filters = reactive({
@@ -438,7 +440,7 @@ async function loadStudents(): Promise<void> {
   studentsLoading.value = true
   studentsError.value = ''
   try {
-    const data = await api.get<Page<Student>>('/students?limit=500&offset=0')
+    const data = await api.get<Page<Student>>(`/students?limit=${STUDENT_OPTION_LIMIT}&offset=0`)
     students.value = Array.isArray(data.items) ? data.items : []
     studentsTotal.value = typeof data.total === 'number' ? data.total : students.value.length
   } catch (error) {
@@ -449,14 +451,20 @@ async function loadStudents(): Promise<void> {
   }
 }
 
-function refreshAll(): void {
-  void loadStudents()
-  void loadStatistics()
+async function refreshAll(): Promise<void> {
+  const [studentsResult, statsResult] = await Promise.allSettled([loadStudents(), loadStatistics()])
+  if (studentsResult.status === 'rejected') {
+    const hint = errorHint(studentsResult.reason)
+    studentsError.value = `${errorMessage(studentsResult.reason)}${hint ? `：${hint}` : ''}`
+  }
+  if (statsResult.status === 'rejected') {
+    loadError.value = errorMessage(statsResult.reason)
+    loadErrorHint.value = errorHint(statsResult.reason)
+  }
 }
 
 onMounted(() => {
-  void loadStudents()
-  void loadStatistics()
+  void refreshAll()
 })
 
 /* ------------------------------ 总览与错点 ------------------------------ */
@@ -600,6 +608,24 @@ const exportErrorHint = ref('')
 const exportHistory = ref<StatsExportRecord[]>([])
 const downloadingKey = ref('')
 
+const exportBlockedReason = computed<string>(() => {
+  if (studentsError.value) {
+    return '学生筛选条件加载失败，暂不能导出；请先重试加载学生列表，筛选条件恢复后再导出。'
+  }
+  if (loadError.value) {
+    return '当前筛选条件下的统计数据加载失败，暂不能导出；请先重试加载统计数据后再导出。'
+  }
+  return ''
+})
+
+const exportDisabled = computed<boolean>(
+  () =>
+    exporting.value !== null ||
+    loading.value ||
+    studentsLoading.value ||
+    Boolean(exportBlockedReason.value),
+)
+
 interface ExportEntry {
   key: string
   record: StatsExportRecord
@@ -634,6 +660,12 @@ async function exportStatistics(format: ExportFormat): Promise<void> {
     exportError.value = error
     exportErrorHint.value = '请先把日期范围调整为起始日期不晚于结束日期，再导出统计报告'
     toast(error, 'error')
+    return
+  }
+  if (exportBlockedReason.value) {
+    exportError.value = exportBlockedReason.value
+    exportErrorHint.value = ''
+    toast(exportBlockedReason.value, 'error')
     return
   }
   exporting.value = format
@@ -769,7 +801,12 @@ function openAssignment(id: number): void {
         </label>
         <label class="field" for="stats-student">
           <span>学生</span>
-          <select id="stats-student" v-model="filters.student_id" :disabled="studentsLoading" @change="onStudentChange">
+          <select
+            id="stats-student"
+            v-model="filters.student_id"
+            :disabled="studentsLoading || Boolean(studentsError)"
+            @change="onStudentChange"
+          >
             <option value="">{{ studentsLoading ? '正在加载学生…' : '全部学生' }}</option>
             <optgroup v-for="group in studentGroups" :key="group.label" :label="group.label">
               <option v-for="student in group.items" :key="student.id" :value="student.id">
@@ -784,14 +821,16 @@ function openAssignment(id: number): void {
         <AppIcon name="alert" :size="15" />
         {{ dateError }}
       </p>
-      <p v-if="studentsError" class="filter-error filter-error-soft">
+      <p v-if="studentsError" class="filter-error filter-error-soft" role="alert">
         <AppIcon name="alert" :size="15" />
-        学生列表加载失败：{{ studentsError }}
-        <button class="link-btn" type="button" @click="loadStudents">重试加载学生</button>
+        学生列表加载失败：{{ studentsError }}。学生筛选暂不可用，班级筛选可能不完整；导出已暂时禁用。
+        <button class="link-btn" type="button" :disabled="studentsLoading" @click="loadStudents">
+          {{ studentsLoading ? '正在重试…' : '重试加载学生' }}
+        </button>
       </p>
       <p v-if="!studentsError && studentsTotal > students.length" class="filter-hint">
         <AppIcon name="info" :size="14" />
-        学生共 {{ studentsTotal }} 人，下拉仅加载前 {{ students.length }} 人；更多学生可按班级或日期筛选查看。
+        仅显示前 {{ students.length }} 名学生（共 {{ studentsTotal }} 人），更多学生可按班级筛选查看。
       </p>
 
       <div class="filter-actions">
@@ -1041,7 +1080,7 @@ function openAssignment(id: number): void {
                 <button
                   class="btn btn-primary"
                   type="button"
-                  :disabled="exporting !== null || loading"
+                  :disabled="exportDisabled"
                   @click="exportStatistics('txt')"
                 >
                   <span v-if="exporting === 'txt'" class="spinner spinner-sm spinner-light"></span>
@@ -1051,7 +1090,7 @@ function openAssignment(id: number): void {
                 <button
                   class="btn btn-gold"
                   type="button"
-                  :disabled="exporting !== null || loading"
+                  :disabled="exportDisabled"
                   @click="exportStatistics('docx')"
                 >
                   <span v-if="exporting === 'docx'" class="spinner spinner-sm"></span>
@@ -1064,6 +1103,10 @@ function openAssignment(id: number): void {
                 每次导出都会按当前筛选条件重新统计并生成快照文件；生成与下载请求期间按钮会禁用。
               </p>
             </div>
+            <p v-if="exportBlockedReason" class="filter-error filter-error-soft export-blocked" role="status">
+              <AppIcon name="alert" :size="15" />
+              {{ exportBlockedReason }}
+            </p>
 
             <div v-if="exportError" class="form-alert form-alert-error export-error" role="alert">
               <AppIcon name="alert" :size="17" />
@@ -1962,6 +2005,10 @@ function openAssignment(id: number): void {
 
 .export-error {
   margin-top: 14px;
+}
+
+.export-blocked {
+  margin: 12px 0 0;
 }
 
 .export-history {

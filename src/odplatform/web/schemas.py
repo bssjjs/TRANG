@@ -101,6 +101,9 @@ class TextbookCreate(StrictModel):
 
     title: str = Field(min_length=1, max_length=120, description="标题")
     description: str = Field(default="", max_length=500, description="简介")
+    source: str = Field(
+        default="", max_length=200, description="来源（公开出版物、公版整理或自编说明，可留空）"
+    )
     content: str = Field(default="", max_length=20000, description="正文（用于转写候选加权）")
     is_active: bool = Field(default=True, description="是否启用")
 
@@ -110,6 +113,7 @@ class TextbookUpdate(StrictModel):
 
     title: str | None = Field(default=None, min_length=1, max_length=120)
     description: str | None = Field(default=None, max_length=500)
+    source: str | None = Field(default=None, max_length=200)
     content: str | None = Field(default=None, max_length=20000)
     is_active: bool | None = None
 

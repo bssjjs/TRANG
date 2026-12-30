@@ -26,14 +26,18 @@ def list_assignments_endpoint(
     q: str | None = None,
     student_id: int | None = None,
     grading_status: str | None = None,
+    date_from: str | None = None,
+    date_to: str | None = None,
     limit: int = Query(default=100, ge=1, le=500),
     offset: int = Query(default=0, ge=0),
 ) -> dict[str, Any]:
-    """按标题、学生、班级、批改状态筛选作业，分页返回。"""
+    """按标题、学生、班级、批改状态与布置日期区间筛选作业，分页返回。"""
     return assignments.list_assignments(
         q=q,
         student_id=student_id,
         grading_status=grading_status,
+        date_from=date_from,
+        date_to=date_to,
         limit=limit,
         offset=offset,
     )

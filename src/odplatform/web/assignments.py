@@ -6,6 +6,7 @@
 
 from __future__ import annotations
 
+import re
 import sqlite3
 from datetime import date
 from pathlib import Path
@@ -37,6 +38,7 @@ ERROR_TYPE_LABELS: dict[str, str] = {
 ERROR_CATEGORY_BY_TYPE: dict[str, str] = {
     code: category for category, codes in ERROR_TYPE_GROUPS.items() for code in codes
 }
+_DATE_FILTER_PATTERN = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}")
 
 
 def _now() -> str:
@@ -70,6 +72,36 @@ def _date_text(value: Any, field: str, *, required: bool = False) -> str | None:
         date.fromisoformat(cleaned)
     except ValueError as exc:
         raise InvalidInputError(f"{field}必须是 YYYY-MM-DD 格式") from exc
+    return cleaned
+
+
+def _filter_date(value: str | None, *, field: str, label: str) -> str | None:
+    """校验日期区间筛选参数；空白视为未传，格式错误或日期不存在时抛 400。"""
+    if value is None:
+        return None
+    if not isinstance(value, str):
+        raise InvalidInputError(
+            f"{label}（{field}）必须是 YYYY-MM-DD 格式的日期",
+            hint="请使用 YYYY-MM-DD 格式，例如 2026-12-29",
+            status_code=400,
+        )
+    cleaned = value.strip()
+    if not cleaned:
+        return None
+    if _DATE_FILTER_PATTERN.fullmatch(cleaned) is None:
+        raise InvalidInputError(
+            f"{label}（{field}）必须是 YYYY-MM-DD 格式的日期",
+            hint="请使用 YYYY-MM-DD 格式，例如 2026-12-29",
+            status_code=400,
+        )
+    try:
+        date.fromisoformat(cleaned)
+    except ValueError as exc:
+        raise InvalidInputError(
+            f"{label}（{field}）不是有效的 YYYY-MM-DD 日期",
+            hint="请检查月份和日期是否存在，例如 2026-02-30 并不存在",
+            status_code=400,
+        ) from exc
     return cleaned
 
 
@@ -480,17 +512,27 @@ def list_assignments(
     q: str | None = None,
     student_id: int | None = None,
     grading_status: str | None = None,
+    date_from: str | None = None,
+    date_to: str | None = None,
     limit: int = 100,
     offset: int = 0,
     db_path: Path | None = None,
 ) -> dict[str, Any]:
-    """按学生、标题、批改状态筛选作业。"""
+    """按学生、标题、批改状态与布置日期区间筛选作业。"""
     if grading_status not in (None, *GRADING_STATUSES):
         raise InvalidInputError("grading_status 不合法")
     if limit < 1 or limit > 500:
         raise InvalidInputError("limit 必须在 1 到 500 之间")
     if offset < 0:
         raise InvalidInputError("offset 不能为负数")
+    cleaned_from = _filter_date(date_from, field="date_from", label="布置日期开始日期")
+    cleaned_to = _filter_date(date_to, field="date_to", label="布置日期结束日期")
+    if cleaned_from and cleaned_to and cleaned_from > cleaned_to:
+        raise InvalidInputError(
+            "布置日期筛选的开始日期不能晚于结束日期",
+            hint="请确认 date_from 不晚于 date_to 后重新查询",
+            status_code=400,
+        )
     conditions: list[str] = []
     params: list[Any] = []
     if q and q.strip():
@@ -506,6 +548,12 @@ def list_assignments(
     if grading_status is not None:
         conditions.append("COALESCE(g.grading_status, 'ungraded') = ?")
         params.append(grading_status)
+    if cleaned_from is not None:
+        conditions.append("a.assigned_date >= ?")
+        params.append(cleaned_from)
+    if cleaned_to is not None:
+        conditions.append("a.assigned_date <= ?")
+        params.append(cleaned_to)
     where = f"WHERE {' AND '.join(conditions)}" if conditions else ""
     with db.db_session(db_path) as connection:
         total = connection.execute(

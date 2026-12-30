@@ -120,6 +120,43 @@ def fake_pipeline(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> dict[str, 
     assets.mkdir()
     for name in ("annotated.jpg", "enhanced.jpg", "binary.jpg"):
         (assets / name).write_bytes(f"fake-{name}".encode())
+    detections: list[dict[str, Any]] = []
+    for cell_index in range(12):
+        line_no = 1 if cell_index < 5 else 2
+        position = cell_index if line_no == 1 else cell_index - 5
+        x1 = 10 + position * 30
+        y1 = 20 if line_no == 1 else 80
+        detections.append(
+            {
+                "order": cell_index + 1,
+                "line": line_no,
+                "position_in_line": position + 1,
+                "class_id": cell_index,
+                "label": f"b{cell_index + 1:02d}",
+                "confidence": 0.9,
+                "box": [x1, y1, x1 + 20, y1 + 30],
+            }
+        )
+
+    def _tokens(line_no: int, text: str, first_cell: int, suspicious_at: int | None = None):
+        items: list[dict[str, Any]] = []
+        for offset, char in enumerate(text):
+            cell = first_cell + offset
+            suspicious = offset == suspicious_at
+            item: dict[str, Any] = {
+                "kind": "syllable",
+                "line": line_no,
+                "cells": [cell],
+                "labels": [detections[cell]["label"]],
+                "text": char,
+                "suspicious": suspicious,
+                "reasons": ["多候选"] if suspicious else [],
+            }
+            if suspicious:
+                item["pinyin"] = "niao"
+            items.append(item)
+        return items
+
     image_record = {
         "id": "page-1",
         "width": 640,
@@ -129,15 +166,15 @@ def fake_pipeline(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> dict[str, 
                 "line": 1,
                 "text": "我爱这土地",
                 "unknown_cells": 0,
-                "suspicious_tokens": [],
+                "suspicious_tokens": 0,
+                "tokens": _tokens(1, "我爱这土地", 0),
             },
             {
                 "line": 2,
                 "text": "假如我是一只鸟",
-                "unknown_cells": 1,
-                "suspicious_tokens": [
-                    {"text": "鸟", "pinyin": "niao", "labels": ["同音字"], "reasons": ["多候选"]}
-                ],
+                "unknown_cells": 0,
+                "suspicious_tokens": 1,
+                "tokens": _tokens(2, "假如我是一只鸟", 5, suspicious_at=6),
             },
         ],
     }
@@ -166,6 +203,7 @@ def fake_pipeline(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> dict[str, 
             "transcribe_ref": "dsbi/transcribe/mock",
             "proofread_ref": "dsbi/proofread/mock",
             "image_record": image_record,
+            "detections": detections,
             "annotated_src": assets / "annotated.jpg",
             "enhanced_src": assets / "enhanced.jpg",
             "binary_src": assets / "binary.jpg",
@@ -173,7 +211,12 @@ def fake_pipeline(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> dict[str, 
 
     monkeypatch.setattr(recognition, "_preflight_quality", fake_preflight)
     monkeypatch.setattr(recognition, "_execute_pipeline", fake_execute)
-    return {"calls": calls, "assets": assets, "image_record": image_record}
+    return {
+        "calls": calls,
+        "assets": assets,
+        "image_record": image_record,
+        "detections": detections,
+    }
 
 
 @pytest.fixture

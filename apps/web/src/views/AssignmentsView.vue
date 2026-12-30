@@ -32,6 +32,7 @@ import {
 } from '../util'
 
 const PAGE_SIZE = 12
+const STUDENT_OPTION_LIMIT = 500
 
 const loading = ref(false)
 const loadError = ref('')
@@ -43,10 +44,19 @@ const filters = reactive({
   q: '',
   grading_status: '',
   student_id: '' as number | '',
+  date_from: '',
+  date_to: '',
 })
 
+const dateError = ref('')
+
 const students = ref<Student[]>([])
+const studentsTotal = ref(0)
 const studentsLoading = ref(false)
+const studentsError = ref('')
+const studentsTruncated = computed(
+  () => students.value.length >= STUDENT_OPTION_LIMIT && studentsTotal.value > students.value.length,
+)
 
 const createOpen = ref(false)
 const saving = ref(false)
@@ -75,7 +85,15 @@ const compatibleCatalog = computed(() => {
   const sid = Number(form.student_id)
   return catalog.value.filter((item) => item.student_id === null || item.student_id === undefined || item.student_id === sid)
 })
-const hasActiveFilters = computed(() => Boolean(filters.q.trim() || filters.grading_status || filters.student_id !== ''))
+const hasActiveFilters = computed(() =>
+  Boolean(
+    filters.q.trim() ||
+      filters.grading_status ||
+      filters.student_id !== '' ||
+      filters.date_from ||
+      filters.date_to,
+  ),
+)
 
 function toPickerItem(record: RecognitionSummary | RecognitionDetail): PickerItem {
   const student = record.student
@@ -96,13 +114,29 @@ function buildQuery(): string {
   if (filters.q.trim()) params.set('q', filters.q.trim())
   if (filters.grading_status) params.set('grading_status', filters.grading_status)
   if (filters.student_id !== '') params.set('student_id', String(filters.student_id))
+  if (filters.date_from) params.set('date_from', filters.date_from)
+  if (filters.date_to) params.set('date_to', filters.date_to)
   return params.toString()
+}
+
+function validateDateRange(): string {
+  if (filters.date_from && filters.date_to && filters.date_from > filters.date_to) {
+    return '布置日期区间有误：开始日期不能晚于结束日期，请调整后再查询'
+  }
+  return ''
 }
 
 let loadSeq = 0
 
 async function loadAssignments(): Promise<void> {
   const seq = ++loadSeq
+  const rangeError = validateDateRange()
+  dateError.value = rangeError
+  if (rangeError) {
+    loading.value = false
+    loadError.value = ''
+    return
+  }
   loading.value = true
   loadError.value = ''
   try {
@@ -122,14 +156,18 @@ async function loadAssignments(): Promise<void> {
   }
 }
 
-async function loadStudents(): Promise<void> {
-  if (students.value.length > 0 || studentsLoading.value) return
+async function loadStudents(force = false): Promise<void> {
+  if (studentsLoading.value) return
+  if (!force && students.value.length > 0 && !studentsError.value) return
   studentsLoading.value = true
+  studentsError.value = ''
   try {
-    const result = await api.get<Page<Student>>('/students?limit=500&offset=0')
-    students.value = result.items
-  } catch {
-    /* 学生列表加载失败时筛选可继续使用，创建时会给出提示 */
+    const result = await api.get<Page<Student>>(`/students?limit=${STUDENT_OPTION_LIMIT}&offset=0`)
+    students.value = Array.isArray(result?.items) ? result.items : []
+    studentsTotal.value = typeof result?.total === 'number' ? result.total : students.value.length
+  } catch (error) {
+    const hint = errorHint(error)
+    studentsError.value = hint ? `${errorMessage(error)}：${hint}` : errorMessage(error)
   } finally {
     studentsLoading.value = false
   }
@@ -153,11 +191,15 @@ function clearFilters(): void {
   filters.q = ''
   filters.grading_status = ''
   filters.student_id = ''
+  filters.date_from = ''
+  filters.date_to = ''
+  dateError.value = ''
   offset.value = 0
   void loadAssignments()
 }
 
 function goPage(delta: number): void {
+  if (validateDateRange()) return
   const next = offset.value + delta * PAGE_SIZE
   if (next < 0 || next >= total.value) return
   offset.value = next
@@ -359,17 +401,64 @@ onMounted(async () => {
       </label>
       <label class="filter-select">
         <span>学生</span>
-        <select v-model="filters.student_id" class="select-sm" @change="applyFilters">
-          <option value="">全部学生</option>
+        <select v-model="filters.student_id" class="select-sm" :disabled="studentsLoading" @change="applyFilters">
+          <option value="">{{ studentsLoading ? '正在加载学生…' : '全部学生' }}</option>
           <option v-for="student in students" :key="student.id" :value="student.id">
             {{ student.name }} · {{ student.class_name || '未填班级' }}
           </option>
         </select>
       </label>
+      <label class="filter-select filter-date">
+        <span>布置日期从</span>
+        <input
+          v-model="filters.date_from"
+          type="date"
+          class="filter-date-input"
+          :class="{ 'is-invalid': Boolean(dateError) }"
+          :max="filters.date_to || undefined"
+          aria-label="布置日期从"
+          :aria-invalid="dateError ? 'true' : undefined"
+          @change="applyFilters"
+        />
+      </label>
+      <label class="filter-select filter-date">
+        <span>布置日期至</span>
+        <input
+          v-model="filters.date_to"
+          type="date"
+          class="filter-date-input"
+          :class="{ 'is-invalid': Boolean(dateError) }"
+          :min="filters.date_from || undefined"
+          aria-label="布置日期至"
+          :aria-invalid="dateError ? 'true' : undefined"
+          @change="applyFilters"
+        />
+      </label>
       <button v-if="hasActiveFilters" class="btn btn-sm btn-ghost clear-btn" type="button" @click="clearFilters">
         <AppIcon name="close" :size="14" />
         清除筛选
       </button>
+      <div v-if="dateError" class="form-alert form-alert-error filter-date-error" role="alert">
+        <AppIcon name="alert" :size="18" />
+        <div>
+          <strong>布置日期范围有误</strong>
+          <p>{{ dateError }}</p>
+        </div>
+      </div>
+      <div v-if="studentsError" class="form-alert form-alert-error filter-student-error" role="alert">
+        <AppIcon name="alert" :size="18" />
+        <div>
+          <strong>学生列表加载失败</strong>
+          <p>{{ studentsError }}。学生筛选暂时不可用，仍可按关键词、状态或日期查询作业。</p>
+          <button type="button" class="link-btn retry-link" :disabled="studentsLoading" @click="loadStudents(true)">
+            {{ studentsLoading ? '正在重试…' : '重试加载学生' }}
+          </button>
+        </div>
+      </div>
+      <p v-else-if="studentsTruncated" class="filter-hint filter-student-hint">
+        <AppIcon name="info" :size="14" />
+        仅显示前 {{ students.length }} 名学生（共 {{ studentsTotal }} 人），更多学生请到“学生管理”查看。
+      </p>
     </div>
 
     <div class="list-meta">
@@ -503,7 +592,17 @@ onMounted(async () => {
             <p>《{{ prefill.title }}》{{ prefill.student_name ? ` · ${prefill.student_name}` : ' · 未关联学生' }}。已自动加入作业页面，你可以继续添加其它识别页或调整顺序。</p>
           </div>
         </div>
-        <div v-if="!studentsLoading && students.length === 0" class="form-alert form-alert-error">
+        <div v-if="studentsError" class="form-alert form-alert-error" role="alert">
+          <AppIcon name="alert" :size="18" />
+          <div>
+            <strong>学生列表加载失败</strong>
+            <p>{{ studentsError }}</p>
+            <button type="button" class="link-btn retry-link" :disabled="studentsLoading" @click="loadStudents(true)">
+              {{ studentsLoading ? '正在重试…' : '重试加载学生' }}
+            </button>
+          </div>
+        </div>
+        <div v-else-if="!studentsLoading && students.length === 0" class="form-alert form-alert-error">
           <AppIcon name="alert" :size="18" />
           <div>
             <strong>还没有学生档案</strong>
@@ -525,6 +624,10 @@ onMounted(async () => {
                 {{ student.name }} · {{ student.class_name || '未填班级' }}{{ student.student_no ? ` · ${student.student_no}` : '' }}
               </option>
             </select>
+            <small v-if="studentsLoading">正在加载学生列表…</small>
+            <small v-else-if="studentsTruncated">
+              仅显示前 {{ students.length }} 名学生（共 {{ studentsTotal }} 人），更多学生请到“学生管理”查看。
+            </small>
           </label>
           <label class="field">
             <span>布置日期 <em>*</em></span>
@@ -618,6 +721,66 @@ onMounted(async () => {
 
 .filter-select .select-sm {
   min-width: 140px;
+}
+
+.filter-date {
+  flex: 0 1 156px;
+  min-width: 140px;
+}
+
+.filter-date-input {
+  width: 100%;
+  max-width: 100%;
+  min-width: 0;
+  height: 42px;
+  padding: 0 12px;
+  border: 1px solid var(--line-strong);
+  border-radius: 999px;
+  background: var(--surface);
+  color: var(--ink-2);
+  font-size: 13px;
+  transition: border-color 0.18s ease, box-shadow 0.18s ease;
+}
+
+.filter-date-input:hover {
+  border-color: rgba(23, 38, 31, 0.34);
+}
+
+.filter-date-input:focus {
+  outline: none;
+  border-color: var(--green);
+  box-shadow: 0 0 0 3px rgba(27, 77, 61, 0.1);
+}
+
+.filter-date-input.is-invalid {
+  border-color: var(--danger);
+}
+
+.filter-date-error {
+  flex: 1 1 100%;
+  margin: 0;
+}
+
+.filter-student-error {
+  flex: 1 1 100%;
+  margin: 0;
+}
+
+.filter-student-error .link-btn,
+.retry-link {
+  margin-top: 4px;
+  font-size: 12px;
+}
+
+.filter-student-hint {
+  flex: 1 1 100%;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin: 0;
+  color: var(--amber);
+  font-size: 11.5px;
+  line-height: 1.6;
 }
 
 .clear-btn {
@@ -785,6 +948,20 @@ onMounted(async () => {
 
   .filter-select {
     flex: 1 1 140px;
+  }
+
+  .filter-date {
+    flex: 1 1 140px;
+    min-width: 0;
+  }
+
+  .filter-date-input {
+    min-height: 46px;
+    font-size: 16px;
+  }
+
+  .filter-date-error {
+    padding: 10px 12px;
   }
 
   .assignment-table th,

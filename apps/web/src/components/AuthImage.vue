@@ -12,6 +12,10 @@ const props = withDefaults(
   { alt: '识别图片', contain: true },
 )
 
+const emit = defineEmits<{
+  load: [size: { naturalWidth: number; naturalHeight: number }]
+}>()
+
 const url = ref('')
 const loading = ref(false)
 const failed = ref(false)
@@ -24,6 +28,11 @@ function revoke() {
     URL.revokeObjectURL(objectUrl)
     objectUrl = ''
   }
+}
+
+function handleLoad(event: Event) {
+  const image = event.target as HTMLImageElement
+  emit('load', { naturalWidth: image.naturalWidth, naturalHeight: image.naturalHeight })
 }
 
 async function load() {
@@ -72,6 +81,6 @@ onBeforeUnmount(() => {
       <AppIcon name="image" :size="26" />
       <span>暂无图片</span>
     </div>
-    <img v-else :src="url" :alt="alt" />
+    <img v-else :src="url" :alt="alt" @load="handleLoad" />
   </div>
 </template>

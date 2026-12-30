@@ -1,9 +1,9 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import { api, errorHint, errorMessage } from '../api'
 import { navigate } from '../router'
 import { toast } from '../ui'
-import { formatDateTime } from '../util'
+import { formatDateTime, formatThreshold } from '../util'
 import {
   MEDIA_KINDS,
   MEDIA_LABELS,
@@ -13,7 +13,13 @@ import {
   reviewStatusTone,
   type MediaKind,
 } from '../labels'
-import type { RecognitionDetail, RecognitionLine, Textbook } from '../types'
+import type {
+  RecognitionBox,
+  RecognitionDetail,
+  RecognitionLine,
+  SuspiciousToken,
+  Textbook,
+} from '../types'
 import AppIcon from '../components/AppIcon.vue'
 import AuthImage from '../components/AuthImage.vue'
 import EmptyState from '../components/EmptyState.vue'
@@ -34,6 +40,43 @@ const zoom = ref(1)
 const onlySuspicious = ref(false)
 const lineQuery = ref('')
 
+type TokenAnchor = { line: number; index: number }
+
+interface OverlayLineBox {
+  line: number
+  box: RecognitionBox
+  suspiciousCount: number
+}
+
+interface OverlayDetectionBox {
+  key: string
+  line: number
+  cell: number
+  label: string
+  confidence: number | null
+  box: RecognitionBox
+}
+
+interface OverlayTokenBox {
+  key: string
+  line: number
+  tokenIndex: number
+  text: string
+  label: string
+  cell: number | null
+  confidence: number | null
+  box: RecognitionBox
+}
+
+interface OverlayGeometry {
+  left: number
+  top: number
+  width: number
+  height: number
+  coordWidth: number
+  coordHeight: number
+}
+
 const saving = ref(false)
 const savingMode = ref<'' | 'save' | 'review'>('')
 const saveError = ref('')
@@ -48,6 +91,14 @@ const rerun = reactive({
 })
 
 let pollTimer: number | undefined
+let overlayResizeObserver: ResizeObserver | null = null
+let overlayFrame = 0
+
+const selectedToken = ref<TokenAnchor | null>(null)
+const hoveredToken = ref<TokenAnchor | null>(null)
+const activeLine = ref<number | null>(null)
+const imageNatural = ref<{ naturalWidth: number; naturalHeight: number } | null>(null)
+const overlayGeometry = ref<OverlayGeometry | null>(null)
 
 const recordId = computed(() => {
   const parsed = Number(props.id)
@@ -104,6 +155,340 @@ const filteredLines = computed(() => {
   })
 })
 
+const supportsOverlayMedia = computed(
+  () => activeMedia.value === 'original' || activeMedia.value === 'annotated',
+)
+
+function tokenHasBox(token: SuspiciousToken): boolean {
+  return Boolean(token.box) || (token.cell_boxes?.length ?? 0) > 0
+}
+
+const hasBoxData = computed(() => {
+  const lines = record.value?.lines || []
+  return lines.some(
+    (line) =>
+      Boolean(line.line_box) ||
+      (line.boxes?.length ?? 0) > 0 ||
+      line.suspicious_tokens.some((token) => tokenHasBox(token)),
+  )
+})
+
+const overlayLineBoxes = computed<OverlayLineBox[]>(() => {
+  if (!supportsOverlayMedia.value || !hasBoxData.value) return []
+  return filteredLines.value.flatMap((line) =>
+    line.line_box
+      ? [{ line: line.line, box: line.line_box, suspiciousCount: line.suspicious_tokens.length }]
+      : [],
+  )
+})
+
+const overlayDetectionBoxes = computed<OverlayDetectionBox[]>(() => {
+  if (!supportsOverlayMedia.value || !hasBoxData.value) return []
+  const boxes: OverlayDetectionBox[] = []
+  for (const line of filteredLines.value) {
+    for (const cell of line.boxes ?? []) {
+      boxes.push({
+        key: `detect-${line.line}-${cell.cell}`,
+        line: line.line,
+        cell: cell.cell,
+        label: cell.label,
+        confidence: cell.confidence,
+        box: cell.box,
+      })
+    }
+  }
+  return boxes
+})
+
+const overlayTokenBoxes = computed<OverlayTokenBox[]>(() => {
+  if (!supportsOverlayMedia.value || !hasBoxData.value) return []
+  const boxes: OverlayTokenBox[] = []
+  for (const line of filteredLines.value) {
+    line.suspicious_tokens.forEach((token, tokenIndex) => {
+      const cellBoxes = token.cell_boxes ?? []
+      if (cellBoxes.length > 0) {
+        for (const cell of cellBoxes) {
+          boxes.push({
+            key: `${line.line}-${tokenIndex}-${cell.cell}`,
+            line: line.line,
+            tokenIndex,
+            text: token.text,
+            label: cell.label,
+            cell: cell.cell,
+            confidence: cell.confidence,
+            box: cell.box,
+          })
+        }
+      } else if (token.box) {
+        boxes.push({
+          key: `${line.line}-${tokenIndex}-box`,
+          line: line.line,
+          tokenIndex,
+          text: token.text,
+          label: '',
+          cell: null,
+          confidence: null,
+          box: token.box,
+        })
+      }
+    })
+  }
+  return boxes
+})
+
+const emphasizedToken = computed<TokenAnchor | null>(
+  () => hoveredToken.value ?? selectedToken.value,
+)
+
+const selectedTokenMissingBox = computed(() => {
+  const anchor = selectedToken.value
+  if (!anchor || !record.value) return false
+  const line = record.value.lines.find((item) => item.line === anchor.line)
+  const token = line?.suspicious_tokens[anchor.index]
+  return Boolean(token) && !tokenHasBox(token as SuspiciousToken)
+})
+
+const overlayStyle = computed<Record<string, string>>((): Record<string, string> => {
+  const geometry = overlayGeometry.value
+  if (!geometry) return {}
+  return {
+    left: `${geometry.left}px`,
+    top: `${geometry.top}px`,
+    width: `${geometry.width}px`,
+    height: `${geometry.height}px`,
+  }
+})
+
+function boxStyle(box: RecognitionBox): Record<string, string> {
+  const geometry = overlayGeometry.value
+  if (!geometry || !Array.isArray(box) || box.length !== 4) return { display: 'none' }
+  const [x1, y1, x2, y2] = box
+  if (![x1, y1, x2, y2].every((value) => Number.isFinite(value))) return { display: 'none' }
+  const clamp = (value: number) => Math.min(1, Math.max(0, value))
+  const left = clamp(x1 / geometry.coordWidth)
+  const top = clamp(y1 / geometry.coordHeight)
+  const right = clamp(x2 / geometry.coordWidth)
+  const bottom = clamp(y2 / geometry.coordHeight)
+  if (right <= left || bottom <= top) return { display: 'none' }
+  return {
+    left: `${left * 100}%`,
+    top: `${top * 100}%`,
+    width: `${(right - left) * 100}%`,
+    height: `${(bottom - top) * 100}%`,
+  }
+}
+
+function motionBehavior(): ScrollBehavior {
+  if (typeof window !== 'undefined' && window.matchMedia?.('(prefers-reduced-motion: reduce)').matches) {
+    return 'auto'
+  }
+  return 'smooth'
+}
+
+function centerStageOn(target: HTMLElement) {
+  const stage = stageRef.value
+  if (!stage) return
+  const stageRect = stage.getBoundingClientRect()
+  const targetRect = target.getBoundingClientRect()
+  const left = stage.scrollLeft + targetRect.left - stageRect.left - stage.clientWidth / 2 + targetRect.width / 2
+  const top = stage.scrollTop + targetRect.top - stageRect.top - stage.clientHeight / 2 + targetRect.height / 2
+  stage.scrollTo({
+    left: Math.max(0, left),
+    top: Math.max(0, top),
+    behavior: motionBehavior(),
+  })
+}
+
+function scrollTokenBoxIntoView(anchor: TokenAnchor) {
+  const stage = stageRef.value
+  if (!stage || !supportsOverlayMedia.value) return
+  const target = stage.querySelector<HTMLElement>(`[data-token-box="${anchor.line}-${anchor.index}"]`)
+  if (target) centerStageOn(target)
+}
+
+function scrollLineBoxIntoView(line: number) {
+  const stage = stageRef.value
+  if (!stage || !supportsOverlayMedia.value) return
+  const target = stage.querySelector<HTMLElement>(`[data-line-box="${line}"]`)
+  if (target) centerStageOn(target)
+}
+
+function scrollChipIntoView(line: number, index: number) {
+  const target = document.querySelector<HTMLElement>(`[data-chip-key="${line}-${index}"]`)
+  target?.scrollIntoView({ block: 'nearest', inline: 'nearest', behavior: motionBehavior() })
+}
+
+function scrollLineRowIntoView(line: number) {
+  const target = document.querySelector<HTMLElement>(`[data-line-row="${line}"]`)
+  target?.scrollIntoView({ block: 'nearest', inline: 'nearest', behavior: motionBehavior() })
+}
+
+function updateOverlayGeometry() {
+  const stage = stageRef.value
+  const img = stage?.querySelector<HTMLImageElement>('.auth-image img')
+  if (!stage || !img || img.complete === false) {
+    overlayGeometry.value = null
+    return
+  }
+  const naturalWidth = img.naturalWidth || imageNatural.value?.naturalWidth || 0
+  const naturalHeight = img.naturalHeight || imageNatural.value?.naturalHeight || 0
+  if (naturalWidth <= 0 || naturalHeight <= 0) {
+    overlayGeometry.value = null
+    return
+  }
+  const stageRect = stage.getBoundingClientRect()
+  const imgRect = img.getBoundingClientRect()
+  if (imgRect.width <= 0 || imgRect.height <= 0) {
+    overlayGeometry.value = null
+    return
+  }
+  let contentLeft = imgRect.left
+  let contentTop = imgRect.top
+  let contentWidth = imgRect.width
+  let contentHeight = imgRect.height
+  const objectFit = window.getComputedStyle(img).objectFit
+  if (objectFit === 'contain' || objectFit === 'scale-down') {
+    const scale = Math.min(imgRect.width / naturalWidth, imgRect.height / naturalHeight)
+    contentWidth = naturalWidth * scale
+    contentHeight = naturalHeight * scale
+    contentLeft += (imgRect.width - contentWidth) / 2
+    contentTop += (imgRect.height - contentHeight) / 2
+  }
+  const recordWidth = record.value?.width
+  const recordHeight = record.value?.height
+  const coordWidth =
+    typeof recordWidth === 'number' && Number.isFinite(recordWidth) && recordWidth > 0
+      ? recordWidth
+      : naturalWidth
+  const coordHeight =
+    typeof recordHeight === 'number' && Number.isFinite(recordHeight) && recordHeight > 0
+      ? recordHeight
+      : naturalHeight
+  overlayGeometry.value = {
+    left: contentLeft - stageRect.left - stage.clientLeft + stage.scrollLeft,
+    top: contentTop - stageRect.top - stage.clientTop + stage.scrollTop,
+    width: contentWidth,
+    height: contentHeight,
+    coordWidth,
+    coordHeight,
+  }
+}
+
+function scheduleOverlayGeometry() {
+  if (overlayFrame) window.cancelAnimationFrame(overlayFrame)
+  overlayFrame = window.requestAnimationFrame(() => {
+    overlayFrame = 0
+    updateOverlayGeometry()
+  })
+}
+
+function bindOverlayObserver() {
+  overlayResizeObserver?.disconnect()
+  overlayResizeObserver = null
+  const stage = stageRef.value
+  if (!stage || typeof ResizeObserver === 'undefined') return
+  overlayResizeObserver = new ResizeObserver(() => scheduleOverlayGeometry())
+  overlayResizeObserver.observe(stage)
+  const img = stage.querySelector<HTMLImageElement>('.auth-image img')
+  if (img) overlayResizeObserver.observe(img)
+}
+
+function handleImageLoad(size: { naturalWidth: number; naturalHeight: number }) {
+  imageNatural.value = size
+  nextTick(() => {
+    bindOverlayObserver()
+    updateOverlayGeometry()
+    if (!supportsOverlayMedia.value) return
+    if (selectedToken.value) {
+      nextTick(() => {
+        if (selectedToken.value) scrollTokenBoxIntoView(selectedToken.value)
+      })
+    } else if (activeLine.value !== null) {
+      const line = activeLine.value
+      nextTick(() => scrollLineBoxIntoView(line))
+    }
+  })
+}
+
+function ensureOverlayMedia() {
+  if (supportsOverlayMedia.value) return
+  const fallback: MediaKind | null = availableMedia.value.includes('original')
+    ? 'original'
+    : availableMedia.value.includes('annotated')
+      ? 'annotated'
+      : null
+  if (fallback) selectMedia(fallback)
+}
+
+function isTokenSelected(line: number, index: number): boolean {
+  return selectedToken.value?.line === line && selectedToken.value.index === index
+}
+
+function isTokenEmphasized(line: number, index: number): boolean {
+  return emphasizedToken.value?.line === line && emphasizedToken.value.index === index
+}
+
+function setHoveredToken(line: number, index: number) {
+  hoveredToken.value = { line, index }
+}
+
+function clearHoveredToken(line: number, index: number) {
+  if (hoveredToken.value?.line === line && hoveredToken.value.index === index) {
+    hoveredToken.value = null
+  }
+}
+
+function selectToken(line: RecognitionLine, index: number, origin: 'chip' | 'box' = 'chip') {
+  const token = line.suspicious_tokens[index]
+  if (!token) return
+  const current = selectedToken.value
+  if (origin === 'chip' && current?.line === line.line && current.index === index) {
+    selectedToken.value = null
+    if (activeLine.value === line.line) activeLine.value = null
+    return
+  }
+  selectedToken.value = { line: line.line, index }
+  activeLine.value = line.line
+  if (hasBoxData.value && tokenHasBox(token)) ensureOverlayMedia()
+  nextTick(() => {
+    const anchor = selectedToken.value
+    if (!anchor) return
+    if (origin === 'chip') scrollTokenBoxIntoView(anchor)
+    else scrollChipIntoView(line.line, index)
+  })
+}
+
+function selectTokenFromBox(lineNumber: number, tokenIndex: number) {
+  const line = record.value?.lines.find((item) => item.line === lineNumber)
+  if (line) selectToken(line, tokenIndex, 'box')
+}
+
+function toggleLineBox(lineNumber: number) {
+  if (activeLine.value === lineNumber && !selectedToken.value) {
+    activeLine.value = null
+    return
+  }
+  activeLine.value = lineNumber
+  selectedToken.value = null
+  nextTick(() => scrollLineRowIntoView(lineNumber))
+}
+
+function locateLine(line: RecognitionLine) {
+  if (!hasBoxData.value) return
+  const same = activeLine.value === line.line && !selectedToken.value
+  activeLine.value = same ? null : line.line
+  selectedToken.value = null
+  if (same) return
+  ensureOverlayMedia()
+  nextTick(() => scrollLineBoxIntoView(line.line))
+}
+
+function clearBoxSelection() {
+  selectedToken.value = null
+  hoveredToken.value = null
+  activeLine.value = null
+}
+
 const qualityView = computed(() => {
   const q = record.value?.quality || {}
   const num = (value: unknown): number | null => {
@@ -159,6 +544,13 @@ function applyRecord(next: RecognitionDetail, resetEdits = true) {
     activeMedia.value = available.includes('original') ? 'original' : available[0] || 'original'
   }
   zoom.value = 1
+  clearBoxSelection()
+  imageNatural.value = null
+  overlayGeometry.value = null
+  nextTick(() => {
+    updateOverlayGeometry()
+    scheduleOverlayGeometry()
+  })
 }
 
 function stopPolling() {
@@ -218,7 +610,28 @@ async function loadTextbooks() {
 function selectMedia(kind: MediaKind) {
   activeMedia.value = kind
   zoom.value = 1
+  imageNatural.value = null
+  overlayGeometry.value = null
   if (stageRef.value) stageRef.value.scrollTo({ top: 0, left: 0 })
+  nextTick(() => {
+    updateOverlayGeometry()
+    scheduleOverlayGeometry()
+  })
+}
+
+function handleMediaTabKeydown(event: KeyboardEvent, kind: MediaKind) {
+  const kinds = availableMedia.value
+  if (kinds.length < 2) return
+  const index = kinds.indexOf(kind)
+  let target: MediaKind | null = null
+  if (event.key === 'ArrowRight') target = kinds[(index + 1) % kinds.length]
+  else if (event.key === 'ArrowLeft') target = kinds[(index - 1 + kinds.length) % kinds.length]
+  else if (event.key === 'Home') target = kinds[0]
+  else if (event.key === 'End') target = kinds[kinds.length - 1]
+  if (target === null) return
+  event.preventDefault()
+  selectMedia(target)
+  nextTick(() => document.getElementById(`media-tab-${target}`)?.focus())
 }
 
 function setZoom(value: number) {
@@ -359,6 +772,16 @@ onMounted(() => {
 onBeforeUnmount(() => {
   window.removeEventListener('beforeunload', beforeUnload)
   stopPolling()
+  overlayResizeObserver?.disconnect()
+  overlayResizeObserver = null
+  if (overlayFrame) {
+    window.cancelAnimationFrame(overlayFrame)
+    overlayFrame = 0
+  }
+})
+
+watch(zoom, () => {
+  nextTick(() => scheduleOverlayGeometry())
 })
 
 watch(
@@ -433,7 +856,7 @@ watch(
             </span>
             <span class="meta-chip">
               <AppIcon name="shield" :size="14" />
-              阈值 {{ record.threshold.toFixed(2) }}
+               阈值 {{ formatThreshold(record.threshold) }}
             </span>
             <span class="meta-chip">
               <AppIcon name="bookOpen" :size="14" />
@@ -479,7 +902,7 @@ watch(
           <label class="field">
             <span>置信度阈值</span>
             <input v-model="rerun.threshold" type="number" min="0.0001" max="1" step="0.0001" inputmode="decimal" :disabled="rerunBusy" />
-            <small>原记录使用 {{ record.threshold }}；降低阈值会检出更多盲符，也可能增加误检。</small>
+              <small>原记录使用 {{ formatThreshold(record.threshold) }}；降低阈值会检出更多盲符，也可能增加误检。</small>
           </label>
           <div class="field">
             <span>教材词句参考</span>
@@ -558,12 +981,16 @@ watch(
                   <button
                     v-for="kind in availableMedia"
                     :key="kind"
+                    :id="`media-tab-${kind}`"
                     type="button"
                     role="tab"
                     class="media-tab"
                     :class="{ active: activeMedia === kind }"
                     :aria-selected="activeMedia === kind"
+                    :aria-controls="'media-panel'"
+                    :tabindex="activeMedia === kind ? 0 : -1"
                     @click="selectMedia(kind)"
+                    @keydown="handleMediaTabKeydown($event, kind)"
                   >
                     <AppIcon :name="mediaIcon(kind)" :size="15" />
                     {{ MEDIA_LABELS[kind] }}
@@ -578,21 +1005,94 @@ watch(
               </div>
 
               <div
+                id="media-panel"
                 ref="stageRef"
                 class="viewer-stage"
                 :class="{ 'is-zoomed': zoom > 1 }"
                 :style="{ '--zoom': zoom }"
+                role="tabpanel"
+                :aria-labelledby="`media-tab-${activeMedia}`"
               >
-                <AuthImage :src="activeMediaUrl" :alt="`${record.title} · ${MEDIA_LABELS[activeMedia]}`" />
+                <AuthImage
+                  :src="activeMediaUrl"
+                  :alt="`${record.title} · ${MEDIA_LABELS[activeMedia]}`"
+                  @load="handleImageLoad"
+                />
+                <div
+                  v-if="overlayGeometry && supportsOverlayMedia && hasBoxData"
+                  class="box-overlay"
+                  :style="overlayStyle"
+                  role="group"
+                  aria-label="图像坐标框"
+                >
+                  <span
+                    v-for="det in overlayDetectionBoxes"
+                    :key="det.key"
+                    class="detect-box"
+                    :style="boxStyle(det.box)"
+                    aria-hidden="true"
+                  ></span>
+                  <button
+                    v-for="lineBox in overlayLineBoxes"
+                    :key="`line-${lineBox.line}`"
+                    type="button"
+                    class="line-box"
+                    :class="{ 'is-active': activeLine === lineBox.line && !selectedToken }"
+                    :style="boxStyle(lineBox.box)"
+                    :data-line-box="lineBox.line"
+                    :aria-pressed="activeLine === lineBox.line && !selectedToken"
+                    :aria-label="`第 ${lineBox.line} 行识别框${lineBox.suspiciousCount > 0 ? `，含 ${lineBox.suspiciousCount} 处疑点` : ''}`"
+                    :title="`第 ${lineBox.line} 行${lineBox.suspiciousCount > 0 ? ` · ${lineBox.suspiciousCount} 处疑点` : ''}`"
+                    @click="toggleLineBox(lineBox.line)"
+                  ></button>
+                  <button
+                    v-for="box in overlayTokenBoxes"
+                    :key="box.key"
+                    type="button"
+                    class="token-box"
+                    :class="{
+                      'is-selected': isTokenSelected(box.line, box.tokenIndex),
+                      'is-emphasized': isTokenEmphasized(box.line, box.tokenIndex),
+                    }"
+                    :style="boxStyle(box.box)"
+                    :data-token-box="`${box.line}-${box.tokenIndex}`"
+                    :aria-pressed="isTokenSelected(box.line, box.tokenIndex)"
+                    :aria-label="`第 ${box.line} 行可疑字词“${box.text || '空'}”${box.label ? `，盲符 ${box.label}` : ''}`"
+                    :title="`第 ${box.line} 行可疑字词：${box.text || '（空）'}${box.label ? `（${box.label}）` : ''}`"
+                    @click="selectTokenFromBox(box.line, box.tokenIndex)"
+                    @mouseenter="setHoveredToken(box.line, box.tokenIndex)"
+                    @mouseleave="clearHoveredToken(box.line, box.tokenIndex)"
+                    @focus="setHoveredToken(box.line, box.tokenIndex)"
+                    @blur="clearHoveredToken(box.line, box.tokenIndex)"
+                  ></button>
+                </div>
               </div>
 
               <div class="viewer-foot">
                 <div class="legend">
                   <span class="legend-item"><i class="legend-dot is-original"></i> 原图保留原始凸点纹理</span>
                   <span class="legend-item"><i class="legend-dot is-annotated"></i> 标注图来自 YOLO 检测结果</span>
+                  <template v-if="hasBoxData">
+                    <span class="legend-item"><i class="legend-dot is-detect"></i> 盲符检测框</span>
+                    <span class="legend-item"><i class="legend-dot is-linebox"></i> 行框（点击定位该行）</span>
+                    <span class="legend-item"><i class="legend-dot is-suspicious"></i> 可疑字词框</span>
+                  </template>
                 </div>
                 <span v-if="availableMedia.length === 0" class="viewer-warn"><AppIcon name="alert" :size="14" /> 没有可用的图片文件</span>
-                <span v-else class="viewer-tip">{{ MEDIA_LABELS[activeMedia] }} · {{ zoom > 1 ? '拖动滚动条查看细节' : '点击“＋”放大查看凸点与盲符' }}</span>
+                <span v-else-if="!hasBoxData" class="viewer-warn">
+                  <AppIcon name="alert" :size="14" />
+                  这段记录生成于坐标联动前，没有坐标数据；重新识别后可查看坐标框
+                </span>
+                <span v-else-if="!supportsOverlayMedia" class="viewer-tip">
+                  当前为{{ MEDIA_LABELS[activeMedia] }}视图，坐标框仅在原图和检测标注图上显示
+                </span>
+                <span v-else-if="selectedTokenMissingBox" class="viewer-warn">
+                  <AppIcon name="alert" :size="14" />
+                  当前可疑字词缺少坐标信息，无法定位到原图
+                </span>
+                <span v-else class="viewer-tip">
+                  {{ MEDIA_LABELS[activeMedia] }} · {{ zoom > 1 ? '拖动滚动条查看细节' : '点击可疑字词或坐标框可相互定位；点击“＋”放大查看凸点与盲符' }}
+                </span>
               </div>
             </section>
 
@@ -750,11 +1250,13 @@ watch(
               <article
                 v-for="line in filteredLines"
                 :key="line.line"
+                :data-line-row="line.line"
                 class="line-row"
                 :class="{
                   'is-suspicious': line.suspicious,
                   'is-dirty': currentText(line) !== line.text,
                   'is-reverted-original': line.changed && currentText(line) === line.original,
+                  'is-active': activeLine === line.line,
                 }"
               >
                 <div class="line-head">
@@ -770,6 +1272,17 @@ watch(
                     <span v-if="currentText(line) !== line.text" class="line-flag is-gold">未保存</span>
                   </div>
                   <div class="line-head-actions">
+                    <button
+                      v-if="hasBoxData"
+                      type="button"
+                      class="mini-link locate-link"
+                      :class="{ 'is-active': activeLine === line.line && !selectedToken }"
+                      :aria-pressed="activeLine === line.line && !selectedToken"
+                      @click="locateLine(line)"
+                    >
+                      <AppIcon name="scan" :size="12" />
+                      定位原图
+                    </button>
                     <button
                       v-if="currentText(line) !== line.text"
                       type="button"
@@ -803,15 +1316,28 @@ watch(
                   <span class="auto-label">自动转写</span>
                   <p>{{ line.original || '（空行）' }}</p>
                   <div v-if="line.suspicious_tokens.length > 0" class="susp-tokens">
-                    <span
+                    <button
                       v-for="(token, index) in line.suspicious_tokens"
                       :key="`${line.line}-${index}`"
+                      type="button"
                       class="susp-chip"
-                      :title="token.reasons.join('；')"
+                      :class="{
+                        'is-selected': isTokenSelected(line.line, index),
+                        'is-emphasized': isTokenEmphasized(line.line, index),
+                        'has-box': tokenHasBox(token),
+                      }"
+                      :data-chip-key="`${line.line}-${index}`"
+                      :aria-pressed="isTokenSelected(line.line, index)"
+                      :title="`${token.reasons.join('；')}${hasBoxData ? (tokenHasBox(token) ? '；点击定位原图' : '；该字词缺少坐标') : ''}`"
+                      @click="selectToken(line, index, 'chip')"
+                      @mouseenter="setHoveredToken(line.line, index)"
+                      @mouseleave="clearHoveredToken(line.line, index)"
+                      @focus="setHoveredToken(line.line, index)"
+                      @blur="clearHoveredToken(line.line, index)"
                     >
                       {{ token.text || '（空）' }}
                       <small v-if="token.pinyin">· {{ token.pinyin }}</small>
-                    </span>
+                    </button>
                   </div>
                 </div>
 
@@ -1305,6 +1831,11 @@ watch(
   color: var(--green-deep);
 }
 
+.media-tab:focus-visible {
+  outline: 2px solid var(--green-deep);
+  outline-offset: 2px;
+}
+
 .media-tab.active {
   background: #fffdf8;
   color: var(--green-deep);
@@ -1397,6 +1928,76 @@ watch(
   object-fit: fill;
 }
 
+.box-overlay {
+  position: absolute;
+  z-index: 3;
+  pointer-events: none;
+}
+
+.detect-box {
+  position: absolute;
+  box-sizing: border-box;
+  border: 1px solid rgba(27, 77, 61, 0.28);
+  border-radius: 2px;
+  pointer-events: none;
+}
+
+.line-box {
+  position: absolute;
+  z-index: 1;
+  box-sizing: border-box;
+  margin: 0;
+  padding: 0;
+  border: 1.5px dashed rgba(27, 77, 61, 0.72);
+  border-radius: 4px;
+  background: transparent;
+  pointer-events: auto;
+  cursor: pointer;
+  transition: background 0.16s ease, border-color 0.16s ease, box-shadow 0.16s ease;
+}
+
+.line-box:hover,
+.line-box.is-active {
+  border: 2px solid var(--green-deep);
+  background: rgba(27, 77, 61, 0.08);
+  box-shadow: 0 0 0 2px rgba(27, 77, 61, 0.14);
+}
+
+.token-box {
+  position: absolute;
+  z-index: 2;
+  box-sizing: border-box;
+  margin: 0;
+  padding: 0;
+  border: 2px solid rgba(207, 68, 55, 0.86);
+  border-radius: 4px;
+  background: transparent;
+  pointer-events: auto;
+  cursor: pointer;
+  transition: background 0.16s ease, border-color 0.16s ease, box-shadow 0.16s ease;
+}
+
+.token-box:hover,
+.token-box.is-emphasized {
+  border-color: #c23b2f;
+  background: rgba(207, 68, 55, 0.14);
+  box-shadow: 0 0 0 2px rgba(207, 68, 55, 0.22);
+}
+
+.token-box.is-selected {
+  border: 3px solid #9c2f23;
+  background: rgba(207, 68, 55, 0.24);
+  box-shadow: 0 0 0 3px rgba(207, 68, 55, 0.28);
+}
+
+.line-box:focus-visible,
+.token-box:focus-visible,
+.susp-chip:focus-visible,
+.locate-link:focus-visible {
+  outline: 2px solid var(--gold-deep);
+  outline-offset: 2px;
+}
+
 .viewer-foot {
   display: flex;
   align-items: center;
@@ -1435,6 +2036,29 @@ watch(
 
 .legend-dot.is-annotated {
   background: var(--gold);
+}
+
+.legend-dot.is-detect {
+  width: 8px;
+  height: 8px;
+  border: 1px solid rgba(27, 77, 61, 0.48);
+  border-radius: 2px;
+  background: transparent;
+}
+
+.legend-dot.is-linebox {
+  width: 8px;
+  height: 8px;
+  border: 1px dashed var(--green);
+  border-radius: 2px;
+  background: transparent;
+}
+
+.legend-dot.is-suspicious {
+  width: 8px;
+  height: 8px;
+  border-radius: 2px;
+  background: #cf4437;
 }
 
 .viewer-tip {
@@ -1712,6 +2336,11 @@ watch(
   border-left-color: var(--green-mint);
 }
 
+.line-row.is-active {
+  border-color: rgba(27, 77, 61, 0.55);
+  box-shadow: 0 0 0 2px rgba(27, 77, 61, 0.1);
+}
+
 .line-head {
   display: flex;
   align-items: center;
@@ -1807,6 +2436,16 @@ watch(
   cursor: not-allowed;
 }
 
+.locate-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+}
+
+.locate-link.is-active {
+  color: var(--gold-deep);
+}
+
 .auto-text {
   display: flex;
   align-items: flex-start;
@@ -1848,15 +2487,32 @@ watch(
   display: inline-flex;
   align-items: baseline;
   gap: 2px;
+  appearance: none;
+  font-family: inherit;
   padding: 1px 6px;
   border-radius: 6px;
+  border: none;
   background: var(--gold-soft);
   color: var(--gold-deep);
   font-size: 11px;
   font-weight: 600;
   line-height: 1.6;
   border-bottom: 1px dashed rgba(177, 122, 44, 0.55);
-  cursor: help;
+  cursor: pointer;
+  transition: background 0.16s ease, color 0.16s ease, border-color 0.16s ease;
+}
+
+.susp-chip:hover,
+.susp-chip.is-emphasized {
+  background: #f2dfba;
+  border-bottom-color: var(--gold-deep);
+}
+
+.susp-chip.is-selected {
+  background: var(--gold-deep);
+  color: #fffaf0;
+  border-bottom-color: transparent;
+  box-shadow: 0 0 0 2px rgba(133, 89, 24, 0.18);
 }
 
 .susp-chip small {

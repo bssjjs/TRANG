@@ -611,12 +611,30 @@ const editForm = reactive({
 })
 const editRecognitionIds = ref<number[]>([])
 
+const STUDENT_OPTION_LIMIT = 500
+const RECOGNITION_PAGE_SIZE = 50
+
 const students = ref<StudentOption[]>([])
+const studentsTotal = ref(0)
+const studentsLoaded = ref(false)
+const studentsLoading = ref(false)
+const studentsError = ref('')
+let studentsSeq = 0
+
 const recognitionCatalog = ref<PickerItem[]>([])
-const catalogLoaded = ref(false)
-const catalogLoading = ref(false)
-const catalogError = ref('')
-let catalogSeq = 0
+const recognitionTotal = ref(0)
+const recognitionOffset = ref(0)
+const recognitionQuery = ref('')
+const recognitionLoadedQuery = ref('')
+const recognitionsLoaded = ref(false)
+const recognitionsLoading = ref(false)
+const recognitionsError = ref('')
+let recognitionPendingOffset = 0
+let recognitionPendingQuery = ''
+let recognitionSeq = 0
+const catalogCache = reactive<Record<number, PickerItem>>({})
+
+const studentsTruncated = computed<boolean>(() => studentsTotal.value > students.value.length)
 
 const studentOptions = computed<StudentOption[]>(() => {
   const list = [...students.value]
@@ -647,39 +665,172 @@ const knownPages = computed<Record<number, PickerItem>>(() => {
   return map
 })
 
-async function ensureCatalog(): Promise<void> {
-  if (catalogLoaded.value || catalogLoading.value) return
-  const seq = ++catalogSeq
-  catalogLoading.value = true
-  catalogError.value = ''
-  try {
-    const [studentRes, recognitionRes] = await Promise.all([
-      api.get<Page<StudentOption>>('/students?limit=500&offset=0'),
-      api.get<Page<RecognitionCatalogItem>>('/recognitions?limit=200&offset=0&status=completed'),
-    ])
-    if (seq !== catalogSeq) return
-    students.value = Array.isArray(studentRes?.items) ? studentRes.items : []
-    const items = Array.isArray(recognitionRes?.items) ? recognitionRes.items : []
-    recognitionCatalog.value = items.map((item) => ({
-      id: item.id,
-      title: item.title || `识别记录 #${item.id}`,
-      student_id: item.student?.id ?? item.student_id ?? null,
-      student_name: item.student?.name || '未关联学生',
-      created_at: item.created_at,
-      review_status: item.review_status,
-    }))
-    catalogLoaded.value = true
-  } catch (error) {
-    if (seq === catalogSeq) catalogError.value = fullError(error)
-  } finally {
-    if (seq === catalogSeq) catalogLoading.value = false
+const pickerKnown = computed<Record<number, PickerItem>>(() => {
+  const map: Record<number, PickerItem> = { ...knownPages.value }
+  for (const item of Object.values(catalogCache)) map[item.id] = item
+  return map
+})
+
+const recognitionPage = computed<number>(
+  () => Math.floor(recognitionOffset.value / RECOGNITION_PAGE_SIZE) + 1,
+)
+const recognitionPageCount = computed<number>(() =>
+  Math.max(1, Math.ceil(recognitionTotal.value / RECOGNITION_PAGE_SIZE)),
+)
+const hasPrevRecognitionPage = computed<boolean>(() => recognitionOffset.value > 0)
+const hasNextRecognitionPage = computed<boolean>(
+  () => recognitionOffset.value + RECOGNITION_PAGE_SIZE < recognitionTotal.value,
+)
+const recognitionRangeStart = computed<number>(() =>
+  recognitionTotal.value === 0 ? 0 : recognitionOffset.value + 1,
+)
+const recognitionRangeEnd = computed<number>(() =>
+  Math.min(recognitionTotal.value, recognitionOffset.value + recognitionCatalog.value.length),
+)
+const searchEmpty = computed<boolean>(
+  () =>
+    !recognitionsLoading.value &&
+    !recognitionsError.value &&
+    Boolean(recognitionLoadedQuery.value) &&
+    recognitionCatalog.value.length === 0,
+)
+const catalogEmptyOverride = computed<boolean>(
+  () => searchEmpty.value || Boolean(recognitionsError.value),
+)
+
+function mapRecognitionItem(item: RecognitionCatalogItem): PickerItem {
+  return {
+    id: item.id,
+    title: item.title || `识别记录 #${item.id}`,
+    student_id: item.student?.id ?? item.student_id ?? null,
+    student_name: item.student?.name || '未关联学生',
+    created_at: item.created_at,
+    review_status: item.review_status,
   }
 }
 
-function retryCatalog(): void {
-  if (catalogLoading.value) return
-  catalogLoaded.value = false
-  void ensureCatalog()
+function buildRecognitionQuery(query: string, offset: number): string {
+  const params = new URLSearchParams()
+  params.set('q', query)
+  params.set('limit', String(RECOGNITION_PAGE_SIZE))
+  params.set('offset', String(offset))
+  params.set('status', 'completed')
+  return params.toString()
+}
+
+async function loadStudents(force = false): Promise<void> {
+  if (studentsLoading.value) return
+  if (studentsLoaded.value && !force) return
+  const seq = ++studentsSeq
+  studentsLoading.value = true
+  studentsError.value = ''
+  try {
+    const res = await api.get<Page<StudentOption>>(`/students?limit=${STUDENT_OPTION_LIMIT}&offset=0`)
+    if (seq !== studentsSeq) return
+    students.value = Array.isArray(res?.items) ? res.items : []
+    studentsTotal.value = typeof res?.total === 'number' ? res.total : students.value.length
+    studentsLoaded.value = true
+  } catch (error) {
+    if (seq === studentsSeq) studentsError.value = fullError(error)
+  } finally {
+    if (seq === studentsSeq) studentsLoading.value = false
+  }
+}
+
+async function loadRecognitionCatalog(
+  offset = recognitionOffset.value,
+  force = false,
+  query = recognitionLoadedQuery.value,
+): Promise<void> {
+  if (recognitionsLoading.value && !force) return
+  const targetOffset = Math.max(0, offset)
+  const targetQuery = query.trim()
+  if (
+    !force &&
+    recognitionsLoaded.value &&
+    targetOffset === recognitionOffset.value &&
+    targetQuery === recognitionLoadedQuery.value
+  ) {
+    return
+  }
+  const seq = ++recognitionSeq
+  recognitionPendingOffset = targetOffset
+  recognitionPendingQuery = targetQuery
+  recognitionsLoading.value = true
+  recognitionsError.value = ''
+  try {
+    let requestOffset = targetOffset
+    for (let attempt = 0; attempt < 2; attempt += 1) {
+      const res = await api.get<Page<RecognitionCatalogItem>>(
+        `/recognitions?${buildRecognitionQuery(targetQuery, requestOffset)}`,
+      )
+      if (seq !== recognitionSeq) return
+      const items = Array.isArray(res?.items) ? res.items : []
+      const total = typeof res?.total === 'number' ? res.total : items.length
+      if (items.length === 0 && total > 0 && requestOffset >= total) {
+        const lastOffset = Math.max(
+          0,
+          Math.floor((total - 1) / RECOGNITION_PAGE_SIZE) * RECOGNITION_PAGE_SIZE,
+        )
+        if (lastOffset !== requestOffset) {
+          requestOffset = lastOffset
+          continue
+        }
+      }
+      recognitionOffset.value = requestOffset
+      recognitionTotal.value = total
+      recognitionLoadedQuery.value = targetQuery
+      recognitionCatalog.value = items.map(mapRecognitionItem)
+      for (const item of recognitionCatalog.value) catalogCache[item.id] = item
+      recognitionsLoaded.value = true
+      break
+    }
+  } catch (error) {
+    if (seq === recognitionSeq) recognitionsError.value = fullError(error)
+  } finally {
+    if (seq === recognitionSeq) recognitionsLoading.value = false
+  }
+}
+
+async function ensureCatalog(): Promise<void> {
+  await Promise.allSettled([loadStudents(), loadRecognitionCatalog()])
+}
+
+function retryStudents(): void {
+  if (studentsLoading.value) return
+  void loadStudents(true)
+}
+
+function retryRecognitionCatalog(): void {
+  if (recognitionsLoading.value) return
+  void loadRecognitionCatalog(recognitionPendingOffset, true, recognitionPendingQuery)
+}
+
+function applyRecognitionSearch(): void {
+  void loadRecognitionCatalog(0, true, recognitionQuery.value.trim())
+}
+
+function onRecognitionInput(event: Event): void {
+  // 直接取输入框当前值，避免 v-model 与 @input 的更新顺序影响搜索关键词
+  const target = event.target as HTMLInputElement | null
+  const value = target ? target.value : recognitionQuery.value
+  void loadRecognitionCatalog(0, true, value.trim())
+}
+
+function submitRecognitionSearch(): void {
+  applyRecognitionSearch()
+}
+
+function clearRecognitionSearch(): void {
+  recognitionQuery.value = ''
+  applyRecognitionSearch()
+}
+
+function goRecognitionPage(delta: number): void {
+  if (recognitionsLoading.value) return
+  const nextOffset = recognitionOffset.value + delta * RECOGNITION_PAGE_SIZE
+  if (nextOffset < 0 || nextOffset >= recognitionTotal.value) return
+  void loadRecognitionCatalog(nextOffset, true, recognitionLoadedQuery.value)
 }
 
 function openEdit(): void {
@@ -1180,6 +1331,24 @@ function onBeforeUnload(event: BeforeUnloadEvent): void {
 /* 初始化、id 切换与清理                                                */
 /* ------------------------------------------------------------------ */
 
+function cancelRecognitionBrowse(): void {
+  recognitionSeq += 1
+  studentsSeq += 1
+  recognitionQuery.value = ''
+  recognitionLoadedQuery.value = ''
+  recognitionOffset.value = 0
+  recognitionTotal.value = 0
+  recognitionPendingOffset = 0
+  recognitionPendingQuery = ''
+  recognitionCatalog.value = []
+  recognitionsLoaded.value = false
+  recognitionsLoading.value = false
+  recognitionsError.value = ''
+  studentsLoaded.value = false
+  studentsLoading.value = false
+  studentsError.value = ''
+}
+
 function resetForId(): void {
   detailSeq += 1
   detail.value = null
@@ -1195,6 +1364,7 @@ function resetForId(): void {
   editSaving.value = false
   editError.value = ''
   editRecognitionIds.value = []
+  cancelRecognitionBrowse()
 
   deleteOpen.value = false
   deleting.value = false
@@ -1244,7 +1414,8 @@ onBeforeUnmount(() => {
   window.removeEventListener('beforeunload', onBeforeUnload)
   detailSeq += 1
   metaSeq += 1
-  catalogSeq += 1
+  studentsSeq += 1
+  recognitionSeq += 1
 })
 </script>
 
@@ -1970,15 +2141,6 @@ onBeforeUnmount(() => {
         @close="closeEdit"
       >
         <form id="edit-assignment-form" class="form-stack" novalidate @submit.prevent="submitEdit">
-          <div v-if="catalogError" class="form-alert form-alert-error" role="alert">
-            <AppIcon name="alert" :size="18" />
-            <div>
-              <strong>学生或识别页列表加载失败</strong>
-              <p>{{ catalogError }}</p>
-              <button type="button" class="link-btn retry-link" @click="retryCatalog">重新加载列表</button>
-            </div>
-          </div>
-
           <label class="field">
             <span>作业标题 <em>*</em></span>
             <input
@@ -1995,14 +2157,33 @@ onBeforeUnmount(() => {
           <div class="field-row">
             <label class="field">
               <span>学生 <em>*</em></span>
-              <select v-model="editForm.student_id" :disabled="editSaving || catalogLoading">
+              <select
+                v-model="editForm.student_id"
+                :disabled="editSaving || studentsLoading || Boolean(studentsError)"
+              >
                 <option :value="null" disabled>请选择学生</option>
                 <option v-for="stu in studentOptions" :key="stu.id" :value="stu.id">
                   {{ stu.name }}<template v-if="stu.class_name"> · {{ stu.class_name }}</template
                   ><template v-if="stu.student_no">（{{ stu.student_no }}）</template>
                 </option>
               </select>
-              <small v-if="catalogLoading">正在加载学生列表…</small>
+              <small v-if="studentsLoading">正在加载学生列表…</small>
+              <div v-if="studentsError" class="catalog-error" role="alert">
+                <span>
+                  学生列表加载失败：{{ studentsError }}。已选学生仍会保留，可重试加载后再更换。
+                </span>
+                <button
+                  type="button"
+                  class="link-btn retry-link"
+                  :disabled="studentsLoading"
+                  @click="retryStudents"
+                >
+                  {{ studentsLoading ? '正在重试…' : '重试加载学生' }}
+                </button>
+              </div>
+              <small v-else-if="studentsTruncated" class="catalog-warn">
+                仅显示前 {{ students.length }} 名学生（共 {{ studentsTotal }} 人），更多学生请到“学生管理”查看。
+              </small>
             </label>
             <label class="field">
               <span>布置日期 <em>*</em></span>
@@ -2044,13 +2225,98 @@ onBeforeUnmount(() => {
               </div>
               <span class="badge badge-gray">已选 {{ editRecognitionIds.length }} / 100</span>
             </div>
-            <PagePicker
-              v-model="editRecognitionIds"
-              :catalog="recognitionCatalog"
-              :known="knownPages"
-              :loading="catalogLoading"
-              :disabled="editSaving"
-            />
+            <div class="catalog-toolbar">
+              <form class="catalog-search" role="search" @submit.prevent="submitRecognitionSearch">
+                <label class="sr-only" for="assignment-recognition-search">搜索可添加的识别记录</label>
+                <input
+                  id="assignment-recognition-search"
+                  v-model="recognitionQuery"
+                  type="search"
+                  placeholder="搜索标题、学生或编号…"
+                  aria-label="搜索可添加的识别记录"
+                  autocomplete="off"
+                  :disabled="editSaving"
+                  @input="onRecognitionInput"
+                />
+                <button type="submit" class="btn btn-soft btn-sm" :disabled="editSaving">搜索</button>
+                <button
+                  v-if="recognitionQuery || recognitionLoadedQuery"
+                  type="button"
+                  class="btn btn-ghost btn-sm"
+                  :disabled="editSaving"
+                  @click="clearRecognitionSearch"
+                >
+                  清除
+                </button>
+              </form>
+              <p class="catalog-meta" aria-live="polite">
+                <template v-if="recognitionsLoading">正在加载识别记录…</template>
+                <template v-else-if="recognitionTotal > 0">
+                  共 {{ recognitionTotal }} 份已完成识别<template v-if="recognitionLoadedQuery"
+                    >（关键词“{{ recognitionLoadedQuery }}”）</template
+                  >，当前显示第 {{ recognitionRangeStart }}–{{ recognitionRangeEnd }} 条
+                </template>
+                <template v-else-if="recognitionLoadedQuery"
+                  >共 0 份匹配“{{ recognitionLoadedQuery }}”的已完成识别</template
+                >
+                <template v-else>共 0 份已完成识别</template>
+              </p>
+            </div>
+
+            <div v-if="recognitionsError" class="form-alert form-alert-error catalog-alert" role="alert">
+              <AppIcon name="alert" :size="18" />
+              <div>
+                <strong>识别记录列表加载失败</strong>
+                <p>{{ recognitionsError }}</p>
+                <button
+                  type="button"
+                  class="link-btn retry-link"
+                  :disabled="recognitionsLoading"
+                  @click="retryRecognitionCatalog"
+                >
+                  {{ recognitionsLoading ? '正在重试…' : '重试加载识别记录' }}
+                </button>
+              </div>
+            </div>
+
+            <div class="catalog-picker" :class="{ 'is-empty-override': catalogEmptyOverride }">
+              <PagePicker
+                v-model="editRecognitionIds"
+                :catalog="recognitionCatalog"
+                :known="pickerKnown"
+                :loading="recognitionsLoading"
+                :disabled="editSaving"
+              />
+            </div>
+            <p v-if="searchEmpty" class="catalog-empty" role="status">
+              没有找到匹配“{{ recognitionLoadedQuery }}”的识别记录，请更换关键词或清除搜索。
+            </p>
+
+            <nav
+              v-if="recognitionTotal > RECOGNITION_PAGE_SIZE || recognitionOffset > 0"
+              class="catalog-pager"
+              aria-label="识别记录分页"
+            >
+              <span class="pager-info">第 {{ recognitionPage }} / {{ recognitionPageCount }} 页</span>
+              <div class="pager-actions">
+                <button
+                  type="button"
+                  class="btn btn-soft btn-sm"
+                  :disabled="recognitionsLoading || !hasPrevRecognitionPage"
+                  @click="goRecognitionPage(-1)"
+                >
+                  上一页
+                </button>
+                <button
+                  type="button"
+                  class="btn btn-soft btn-sm"
+                  :disabled="recognitionsLoading || !hasNextRecognitionPage"
+                  @click="goRecognitionPage(1)"
+                >
+                  下一页
+                </button>
+              </div>
+            </nav>
           </div>
 
           <div v-if="editError" class="form-alert form-alert-error" role="alert">
@@ -2067,7 +2333,7 @@ onBeforeUnmount(() => {
             type="submit"
             form="edit-assignment-form"
             class="btn btn-primary"
-            :disabled="editSaving || catalogLoading"
+            :disabled="editSaving || studentsLoading || recognitionsLoading"
           >
             <span v-if="editSaving" class="spinner spinner-sm spinner-light" aria-hidden="true"></span>
             <AppIcon v-else name="save" :size="16" />
@@ -3482,6 +3748,121 @@ onBeforeUnmount(() => {
 
 .retry-link {
   margin-top: 4px;
+}
+
+.catalog-toolbar {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.catalog-search {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.catalog-search input {
+  flex: 1 1 220px;
+  min-width: 0;
+  height: 36px;
+  padding: 0 12px;
+  border-radius: 10px;
+  border: 1px solid var(--line-strong);
+  background: #fffdf8;
+  color: var(--ink);
+  font-size: 12.5px;
+}
+
+.catalog-search input:focus {
+  outline: none;
+  border-color: var(--green);
+  background: #fff;
+  box-shadow: 0 0 0 3px rgba(27, 77, 61, 0.12);
+}
+
+.catalog-search input:disabled {
+  opacity: 0.6;
+  cursor: not-allowed;
+}
+
+.catalog-meta {
+  margin: 0;
+  color: var(--muted);
+  font-size: 11.5px;
+  line-height: 1.6;
+}
+
+.catalog-alert {
+  margin: 0;
+}
+
+.catalog-error {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 2px;
+  margin-top: 4px;
+  padding: 8px 10px;
+  border-radius: 9px;
+  background: var(--danger-soft);
+  color: var(--danger);
+  font-size: 11.5px;
+  line-height: 1.65;
+}
+
+.catalog-warn {
+  display: inline-flex;
+  align-items: flex-start;
+  gap: 4px;
+  margin-top: 2px;
+  color: #8a5a12;
+  font-size: 11.5px;
+  line-height: 1.65;
+}
+
+.catalog-empty {
+  margin: 0;
+  padding: 14px 10px;
+  border-radius: 10px;
+  border: 1px dashed var(--line-strong);
+  background: rgba(255, 253, 248, 0.65);
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 1.7;
+  text-align: center;
+}
+
+.catalog-pager {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.pager-info {
+  color: var(--muted);
+  font-size: 11.5px;
+}
+
+.pager-actions {
+  display: inline-flex;
+  gap: 6px;
+}
+
+/* 分页与关键词搜索由外层统一提供，隐藏 PagePicker 内部的本地搜索与总数，避免与分页结果不一致 */
+.catalog-picker :deep(.picker-search) {
+  display: none;
+}
+
+.catalog-picker :deep(.page-picker > .picker-block:nth-child(2) > .picker-head > span) {
+  display: none;
+}
+
+.catalog-picker.is-empty-override :deep(.page-picker > .picker-block:nth-child(2) > .picker-empty) {
+  display: none;
 }
 
 /* 响应式 -------------------------------------------------------------- */

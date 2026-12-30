@@ -41,6 +41,7 @@ export interface Textbook {
   id: number
   title: string
   description: string
+  source?: string
   content: string
   is_builtin: boolean
   is_active: boolean
@@ -75,11 +76,25 @@ export interface RecognitionStudent {
   class_name: string
 }
 
+export type RecognitionBox = [number, number, number, number]
+
+export interface RecognitionCellBox {
+  cell: number
+  label: string
+  confidence: number | null
+  box: RecognitionBox
+}
+
 export interface SuspiciousToken {
   text: string
   pinyin?: string | null
   labels: string[]
   reasons: string[]
+  cells?: number[]
+  char_start?: number
+  char_end?: number
+  box?: RecognitionBox | null
+  cell_boxes?: RecognitionCellBox[]
 }
 
 export interface RecognitionLine {
@@ -89,6 +104,8 @@ export interface RecognitionLine {
   suspicious: boolean
   suspicious_tokens: SuspiciousToken[]
   changed: boolean
+  boxes: RecognitionCellBox[]
+  line_box: RecognitionBox | null
 }
 
 export interface RecognitionStats {
@@ -123,6 +140,8 @@ export interface RecognitionDetail extends Omit<RecognitionSummary, 'images'> {
   original_filename: string
   note: string
   error_message: string | null
+  width?: number | null
+  height?: number | null
   quality: Record<string, unknown>
   runs: {
     preprocess?: string | null

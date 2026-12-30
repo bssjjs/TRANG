@@ -37,6 +37,7 @@ interface DeletePayload {
 interface TextbookPayload {
   title: string
   description: string
+  source: string
   content: string
   is_active: boolean
 }
@@ -48,6 +49,7 @@ interface ReferenceRow extends ReferenceEntry {
 
 const TITLE_MAX = 120
 const DESCRIPTION_MAX = 500
+const SOURCE_MAX = 200
 const CONTENT_MAX = 20000
 const LIBRARY_PAGE_SIZE = 12
 const REF_PAGE_SIZE = 20
@@ -63,6 +65,10 @@ function formatError(error: unknown): string {
   const message = errorMessage(error)
   const hint = errorHint(error)
   return hint ? `${message}（${hint}）` : message
+}
+
+function textbookSource(book: Textbook): string {
+  return book.source?.trim() || (book.is_builtin ? '内置示例课文' : '管理员自编')
 }
 
 /* ------------------------------------------------------------------ */
@@ -401,6 +407,7 @@ const formError = ref('')
 const form = reactive<TextbookPayload>({
   title: '',
   description: '',
+  source: '',
   content: '',
   is_active: true,
 })
@@ -416,6 +423,7 @@ function openCreate(): void {
   editingIsBuiltin.value = false
   form.title = ''
   form.description = ''
+  form.source = ''
   form.content = ''
   form.is_active = true
   formError.value = ''
@@ -430,6 +438,7 @@ function openEdit(book: Textbook, reopenDetail = false): void {
   editingIsBuiltin.value = Boolean(book.is_builtin)
   form.title = book.title
   form.description = book.description || ''
+  form.source = book.source || ''
   form.content = book.content || ''
   form.is_active = Boolean(book.is_active)
   formError.value = ''
@@ -457,6 +466,7 @@ function validateForm(): string {
   if (!title) return '请填写教材标题'
   if (title.length > TITLE_MAX) return `教材标题最多 ${TITLE_MAX} 个字`
   if (form.description.length > DESCRIPTION_MAX) return `教材简介最多 ${DESCRIPTION_MAX} 个字`
+  if (form.source.length > SOURCE_MAX) return `教材来源最多 ${SOURCE_MAX} 个字`
   if (form.content.length > CONTENT_MAX) return `课文正文最多 ${CONTENT_MAX} 个字`
   return ''
 }
@@ -477,6 +487,7 @@ async function submitForm(): Promise<void> {
   const payload: TextbookPayload = {
     title: form.title.trim(),
     description: form.description.trim(),
+    source: form.source.trim(),
     content: form.content,
     is_active: form.is_active,
   }
@@ -1079,6 +1090,10 @@ onBeforeUnmount(() => {
 
               <div class="book-foot">
                 <div class="book-meta">
+                  <span class="book-source" :title="textbookSource(book)">
+                    <AppIcon name="bookOpen" :size="13" />
+                    <span class="book-source-text">来源：{{ textbookSource(book) }}</span>
+                  </span>
                   <span><AppIcon name="clock" :size="13" /> 更新于 {{ formatDateTime(book.updated_at || book.created_at) }}</span>
                 </div>
                 <div class="book-actions">
@@ -1426,7 +1441,7 @@ onBeforeUnmount(() => {
         <dl class="detail-meta-grid">
           <div class="detail-meta-item">
             <dt>教材来源</dt>
-            <dd>{{ detail.is_builtin ? '内置示例课文' : '管理员自编' }}</dd>
+            <dd>{{ textbookSource(detail) }}</dd>
           </div>
           <div class="detail-meta-item">
             <dt>创建时间</dt>
@@ -1512,7 +1527,7 @@ onBeforeUnmount(() => {
           <AppIcon name="info" :size="18" />
           <div>
             <strong>这是内置示例课文</strong>
-            <p>可以修改标题、简介、正文和启用状态；保存后仍保留“内置示例”标记。</p>
+            <p>可以修改标题、简介、来源、正文和启用状态；保存后仍保留“内置示例”标记。</p>
           </div>
         </div>
 
@@ -1544,6 +1559,22 @@ onBeforeUnmount(() => {
           <div class="field-foot">
             <small>显示在教材卡片与详情中，最多 {{ DESCRIPTION_MAX }} 字。</small>
             <small class="field-counter">{{ form.description.length }} / {{ DESCRIPTION_MAX }}</small>
+          </div>
+        </label>
+
+        <label class="field">
+          <span>教材来源</span>
+          <input
+            v-model="form.source"
+            type="text"
+            :maxlength="SOURCE_MAX"
+            placeholder="例如：公开出版物、公版古诗整理或管理员自编（可留空）"
+            autocomplete="off"
+            :disabled="formSaving"
+          />
+          <div class="field-foot">
+            <small>注明资料出处，不整本复制受版权保护的教材；留空时内置教材显示“内置示例课文”，自编教材显示“管理员自编”。</small>
+            <small class="field-counter">{{ form.source.length }} / {{ SOURCE_MAX }}</small>
           </div>
         </label>
 
@@ -2141,6 +2172,18 @@ onBeforeUnmount(() => {
   display: inline-flex;
   align-items: center;
   gap: 5px;
+}
+
+.book-meta > span.book-source {
+  flex: 1 1 100%;
+  min-width: 0;
+}
+
+.book-source-text {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .book-actions {

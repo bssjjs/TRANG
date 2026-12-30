@@ -4,7 +4,7 @@ import { api, errorMessage } from '../api'
 import { auth } from '../auth'
 import { navigate } from '../router'
 import { toast } from '../ui'
-import { formatDateTime, formatPercent, formatScore, initialOf } from '../util'
+import { formatDateTime, formatPercent, formatScore, formatThreshold, initialOf } from '../util'
 import {
   gradingStatusLabel,
   gradingStatusTone,
@@ -53,13 +53,6 @@ const todayLabel = computed(() => {
 })
 
 const favoriteTextbooks = computed(() => textbooks.value.filter((item) => item.favorite).slice(0, 2))
-
-function formatThreshold(value: number | string | null | undefined): string {
-  if (value === null || value === undefined || value === '') return '—'
-  const parsed = Number(value)
-  if (!Number.isFinite(parsed)) return '—'
-  return parsed.toFixed(4).replace(/\.?0+$/, '')
-}
 
 const metrics = computed(() => [
   {

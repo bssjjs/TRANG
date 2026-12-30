@@ -2,7 +2,9 @@
 
 输入是 ``odp infer run`` 产生的逐框结果（每项至少包含 ``label`` 或 ``class_id`` 与 ``line``）。
 解码器按盲文简写规则处理单声母成音节、零声母拼写、g/k/h 变读 j/q/x 以及声调符号；
-无法确认的标点或点位不会猜成确定文本，而是以“未知符号”输出并标记可疑。
+数字符号后连续的同一行数字点位会输出为数字串；小写字母符号 (5,6) 只在词首/行首且
+后接连续字母时识别，否则仍按分号处理。无法确认的标点或点位不会猜成确定文本，而是
+以“未知符号”或标为可疑的初步结果输出。
 """
 
 from __future__ import annotations
@@ -13,19 +15,22 @@ from typing import Any
 
 from odplatform.braille.errors import BrailleDecodeError
 from odplatform.braille.tables import (
+    CAPITAL_SIGN,
     CLASS_LABELS,
-    CONFIRMED_PUNCTUATION,
+    DECODABLE_PUNCTUATION_RULES,
     DIGITS,
     FINALS,
     INITIAL_CONTRACTIONS,
     INITIALS,
+    LATIN_LETTERS,
+    LOWERCASE_SIGN,
     NUMBER_SIGN,
-    PAIRED_PUNCTUATION,
     SILENT_MARKS,
-    TENTATIVE_PUNCTUATION,
+    STATUS_TENTATIVE,
     TONE_MARKS,
     ZERO_INITIAL_SPELLING,
     Pattern,
+    PunctuationRule,
     label_from_pattern,
     pattern_from_label,
     pattern_from_mask,
@@ -36,7 +41,7 @@ UNKNOWN_TEXT = "〔?〕"
 
 @dataclass
 class DecodedToken:
-    """解码后的一个输出单位：音节、数字、标点、未知符号或孤立声调。"""
+    """解码后的一个输出单位：音节、数字、标点、拉丁字母、未知符号或孤立声调。"""
 
     kind: str
     line: int
@@ -214,6 +219,26 @@ def _zero_initial_syllable(final: str) -> str:
     return ZERO_INITIAL_SPELLING.get(final, final)
 
 
+def _match_punctuation(cells: Sequence[_Cell], start: int) -> PunctuationRule | None:
+    """从 start 起匹配可自动解析的标点规则；多格标点要求同格行且中间无间隔。"""
+    first = cells[start]
+    for rule in DECODABLE_PUNCTUATION_RULES:
+        if rule.cells[0] != first.pattern or start + len(rule.cells) > len(cells):
+            continue
+        matched = True
+        for offset, expected in enumerate(rule.cells):
+            cell = cells[start + offset]
+            if cell.pattern != expected:
+                matched = False
+                break
+            if offset > 0 and (cell.line != first.line or cell.gap_before):
+                matched = False
+                break
+        if matched:
+            return rule
+    return None
+
+
 def decode_detections(detections: Sequence[Mapping[str, Any]]) -> DecodeResult:
     """把一张图的盲符检测结果按现行盲文规则解码。
 
@@ -231,7 +256,7 @@ def decode_detections(detections: Sequence[Mapping[str, Any]]) -> DecodeResult:
     tokens: list[DecodedToken] = []
     current: dict[str, Any] | None = None
     last_syllable: int | None = None
-    paired_open: dict[Pattern, bool] = {}
+    paired_open: dict[str, bool] = {}
 
     def finalize_current(tone_override: int | None = None) -> None:
         """结束当前音节并追加到 tokens。"""
@@ -315,6 +340,68 @@ def decode_detections(detections: Sequence[Mapping[str, Any]]) -> DecodeResult:
             return True
         return False
 
+    def at_word_start(cell: _Cell, cell_index: int) -> bool:
+        """判断字母符号是否位于带间隔的词首、跨行行首或非音节标记之后。"""
+        if cell.gap_before:
+            return True
+        if cell_index == 0:
+            return True
+        if cells[cell_index - 1].line != cell.line:
+            return True
+        if current is not None:
+            return False
+        return bool(tokens) and tokens[-1].kind in {
+            "punctuation",
+            "number",
+            "letter",
+            "unknown",
+            "tone",
+        }
+
+    def collect_letter_cells(start: int, line: int) -> list[_Cell]:
+        """收集同一行内紧接的连续拉丁字母格（遇到间隔或非字母格停止）。"""
+        letter_cells: list[_Cell] = []
+        cursor = start
+        while (
+            cursor < len(cells)
+            and cells[cursor].line == line
+            and not cells[cursor].gap_before
+            and cells[cursor].pattern in LATIN_LETTERS
+        ):
+            letter_cells.append(cells[cursor])
+            cursor += 1
+        return letter_cells
+
+    def append_letter_token(sign_index: int, *, uppercase: bool) -> int:
+        """从字母符号后的连续字母格生成 letter token，返回下一个待处理下标。"""
+        nonlocal last_syllable
+        sign_cell = cells[sign_index]
+        letter_cells = collect_letter_cells(sign_index + 1, sign_cell.line)
+        cursor = sign_index + 1 + len(letter_cells)
+        chars = [LATIN_LETTERS[item.pattern] for item in letter_cells]
+        assert chars, "调用方应已确认字母符号后紧跟拉丁字母"
+        if uppercase:
+            chars[0] = chars[0].upper()
+        token_cells = [sign_cell, *letter_cells]
+        reasons = (
+            []
+            if uppercase
+            else ["小写字母符号与分号 (5,6) 同码，按词首/行首字母串解析，尚未用更多样本核对"]
+        )
+        tokens.append(
+            DecodedToken(
+                kind="letter",
+                line=sign_cell.line,
+                cells=[item.index for item in token_cells],
+                labels=[item.label for item in token_cells],
+                text="".join(chars),
+                suspicious=not uppercase,
+                reasons=reasons,
+            )
+        )
+        last_syllable = None
+        return cursor
+
     index = 0
     while index < len(cells):
         cell = cells[index]
@@ -324,37 +411,119 @@ def decode_detections(detections: Sequence[Mapping[str, Any]]) -> DecodeResult:
         if current is not None and current["line"] != cell.line:
             finalize_current()
 
-        # 数字：数字符号后紧跟数字点位时进入数字模式。
+        # 大写字母符号 (6,)：后接同一行、无间隔的拉丁字母时输出大写首字母的字母串。
         if (
-            pattern == NUMBER_SIGN
-            and current is None
+            pattern == CAPITAL_SIGN
             and index + 1 < len(cells)
-            and cells[index + 1].pattern in DIGITS
+            and cells[index + 1].line == cell.line
+            and not cells[index + 1].gap_before
+            and cells[index + 1].pattern in LATIN_LETTERS
         ):
             finalize_current()
-            digits: list[str] = []
-            digit_cells = [cell.index]
-            digit_labels = [cell.label]
-            cursor = index + 1
-            last_line = cell.line
-            while cursor < len(cells) and cells[cursor].pattern in DIGITS:
-                digits.append(DIGITS[cells[cursor].pattern])
-                digit_cells.append(cells[cursor].index)
-                digit_labels.append(cells[cursor].label)
-                last_line = cells[cursor].line
-                cursor += 1
+            index = append_letter_token(index, uppercase=True)
+            continue
+
+        # 小写字母符号 (5,6) 与分号同码：只在带间隔的词首、行首或非音节标记
+        # 之后且后接连续字母时识别，其他位置仍按分号处理，避免把“；我们”
+        # 一类中文语流误读成字母。
+        # 在标点、数字等之后且没有间隔时，如果后续字母恰好构成一个拼音音节，
+        # 同样优先按分号加汉字音节解析。
+        lowercase_letters = (
+            collect_letter_cells(index + 1, cell.line)
+            if pattern == LOWERCASE_SIGN and index + 1 < len(cells)
+            else []
+        )
+        if (
+            lowercase_letters
+            and at_word_start(cell, index)
+            and (
+                cell.gap_before
+                or not _is_valid_syllable(
+                    "".join(LATIN_LETTERS[item.pattern] for item in lowercase_letters)
+                )
+            )
+        ):
+            finalize_current()
+            index = append_letter_token(index, uppercase=False)
+            continue
+
+        # 标点：按格数从多到少匹配；成对标点按出现顺序交替输出前后符号。
+        rule = _match_punctuation(cells, index)
+        if rule is not None:
+            finalize_current()
+            if rule.pair is not None:
+                opened = paired_open.get(rule.name, False)
+                paired_open[rule.name] = not opened
+                text = rule.pair[1] if opened else rule.pair[0]
+            else:
+                text = rule.text
+            tentative = rule.status == STATUS_TENTATIVE
+            punctuation_cells = [cells[index + offset] for offset in range(len(rule.cells))]
             tokens.append(
                 DecodedToken(
-                    kind="number",
-                    line=last_line,
-                    cells=digit_cells,
-                    labels=digit_labels,
-                    text="".join(digits),
+                    kind="punctuation",
+                    line=cell.line,
+                    cells=[item.index for item in punctuation_cells],
+                    labels=[item.label for item in punctuation_cells],
+                    text=text,
+                    suspicious=tentative,
+                    reasons=(
+                        [rule.tentative_reason or "标点为初步映射，尚未用更多样本核对"]
+                        if tentative
+                        else []
+                    ),
                 )
             )
             last_syllable = None
-            index = cursor
+            index += len(rule.cells)
             continue
+
+        # 数字：数字符号后紧跟同一行数字点位时进入数字模式，遇到非数字点位退出。
+        # 例外：当前是未标调的单声母且数字符位置正好可作韵母 eng 时，让位给音节
+        # （例如 b + 数字符 + (1,) 仍按 beng1 解析，不吞成字母 b 加数字）。
+        if (
+            pattern == NUMBER_SIGN
+            and index + 1 < len(cells)
+            and cells[index + 1].line == cell.line
+            and cells[index + 1].pattern in DIGITS
+        ):
+            protect_syllable = (
+                current is not None
+                and current["initial"] is not None
+                and current["final"] is None
+                and current["tone"] is None
+                and not cell.gap_before
+                and _is_valid_syllable(_combine_syllable(current["initial"], FINALS[pattern]))
+            )
+            if not protect_syllable:
+                finalize_current()
+                digits: list[str] = []
+                digit_cells = [cell.index]
+                digit_labels = [cell.label]
+                cursor = index + 1
+                last_line = cell.line
+                while (
+                    cursor < len(cells)
+                    and cells[cursor].line == cell.line
+                    and cells[cursor].pattern in DIGITS
+                ):
+                    digits.append(DIGITS[cells[cursor].pattern])
+                    digit_cells.append(cells[cursor].index)
+                    digit_labels.append(cells[cursor].label)
+                    last_line = cells[cursor].line
+                    cursor += 1
+                tokens.append(
+                    DecodedToken(
+                        kind="number",
+                        line=last_line,
+                        cells=digit_cells,
+                        labels=digit_labels,
+                        text="".join(digits),
+                    )
+                )
+                last_syllable = None
+                index = cursor
+                continue
 
         # 声调符号：四类声调点位不会与韵母点位重合（a 是 (3,5)），因此总是按声调处理。
         if pattern in TONE_MARKS:
@@ -380,43 +549,6 @@ def decode_detections(detections: Sequence[Mapping[str, Any]]) -> DecodeResult:
 
         # 未能确认语义的分隔/格式标记：跳过且不打断当前音节。
         if pattern in SILENT_MARKS:
-            index += 1
-            continue
-
-        # 成对引号按出现顺序交替输出前后引号。
-        if pattern in PAIRED_PUNCTUATION:
-            finalize_current()
-            opened = paired_open.get(pattern, False)
-            pair = PAIRED_PUNCTUATION[pattern]
-            tokens.append(
-                DecodedToken(
-                    kind="punctuation",
-                    line=cell.line,
-                    cells=[cell.index],
-                    labels=[cell.label],
-                    text=pair[1] if opened else pair[0],
-                    suspicious=False,
-                )
-            )
-            paired_open[pattern] = not opened
-            index += 1
-            continue
-
-        # 已经核对过的标点；句号属于初步映射，标为可疑。
-        if pattern in CONFIRMED_PUNCTUATION or pattern in TENTATIVE_PUNCTUATION:
-            finalize_current()
-            tentative = pattern in TENTATIVE_PUNCTUATION
-            tokens.append(
-                DecodedToken(
-                    kind="punctuation",
-                    line=cell.line,
-                    cells=[cell.index],
-                    labels=[cell.label],
-                    text=(CONFIRMED_PUNCTUATION | TENTATIVE_PUNCTUATION)[pattern],
-                    suspicious=tentative,
-                    reasons=["标点为初步映射，尚未用更多样本核对"] if tentative else [],
-                )
-            )
             index += 1
             continue
 

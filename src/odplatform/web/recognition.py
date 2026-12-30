@@ -9,6 +9,7 @@ from __future__ import annotations
 import dataclasses
 import json
 import logging
+import math
 import uuid
 from pathlib import Path
 from typing import Any
@@ -136,38 +137,156 @@ def _get_student(connection: Any, student_id: int) -> dict[str, Any]:
     return dict(row)
 
 
-def _public_suspicious_tokens(record: dict[str, Any]) -> list[dict[str, Any]]:
+def _finite_number(value: Any) -> float | None:
+    """把有限数值转成浮点数；布尔值、空值和 NaN/Inf 一律视为无效。"""
+    if isinstance(value, bool):
+        return None
+    try:
+        number = float(value)
+    except (TypeError, ValueError):
+        return None
+    return number if math.isfinite(number) else None
+
+
+def _normalize_box(raw: Any) -> list[float] | None:
+    """校验并规范化 ``[x1, y1, x2, y2]``；坐标无效时返回 None。"""
+    if not isinstance(raw, (list, tuple)) or len(raw) != 4:
+        return None
+    values = [_finite_number(item) for item in raw]
+    if any(value is None for value in values):
+        return None
+    x1, y1, x2, y2 = values  # type: ignore[misc]
+    if x2 <= x1 or y2 <= y1:
+        return None
+    return [round(float(x1), 2), round(float(y1), 2), round(float(x2), 2), round(float(y2), 2)]
+
+
+def _union_box(boxes: list[list[float]]) -> list[float] | None:
+    """返回一组框的包围框；没有有效框时返回 None。"""
+    if not boxes:
+        return None
+    return [
+        min(box[0] for box in boxes),
+        min(box[1] for box in boxes),
+        max(box[2] for box in boxes),
+        max(box[3] for box in boxes),
+    ]
+
+
+def _index_detection_cells(detections: Any) -> dict[int, dict[str, Any]]:
+    """按检测列表的 0 基索引建立盲符格与坐标映射。"""
+    cells: dict[int, dict[str, Any]] = {}
+    if not isinstance(detections, list):
+        return cells
+    for index, item in enumerate(detections):
+        if not isinstance(item, dict):
+            continue
+        box = _normalize_box(item.get("box"))
+        if box is None:
+            continue
+        line_value = item.get("line")
+        line_no: int | None
+        if isinstance(line_value, bool):
+            line_no = None
+        else:
+            try:
+                line_no = int(line_value) if line_value is not None else None
+            except (TypeError, ValueError):
+                line_no = None
+        confidence = _finite_number(item.get("confidence"))
+        cells[index] = {
+            "cell": index,
+            "line": line_no,
+            "label": str(item.get("label") or ""),
+            "confidence": round(confidence, 4) if confidence is not None else None,
+            "box": box,
+        }
+    return cells
+
+
+def _public_token(
+    item: dict[str, Any] | str,
+    *,
+    cell_map: dict[int, dict[str, Any]],
+    char_start: int | None = None,
+    char_end: int | None = None,
+) -> dict[str, Any]:
+    """把转写 token 转为带字符区间和图像框的公开结构。"""
+    if isinstance(item, str):
+        return {
+            "text": item,
+            "pinyin": None,
+            "labels": [],
+            "reasons": [],
+            "cells": [],
+            "char_start": None,
+            "char_end": None,
+            "box": None,
+            "cell_boxes": [],
+        }
+    raw_cells = item.get("cells")
+    cell_indexes: list[int] = []
+    if isinstance(raw_cells, list):
+        for raw_cell in raw_cells:
+            if isinstance(raw_cell, bool) or not isinstance(raw_cell, int):
+                continue
+            if raw_cell not in cell_indexes:
+                cell_indexes.append(raw_cell)
+    cell_boxes = [
+        {
+            "cell": cell_map[index]["cell"],
+            "label": cell_map[index]["label"],
+            "confidence": cell_map[index]["confidence"],
+            "box": list(cell_map[index]["box"]),
+        }
+        for index in cell_indexes
+        if index in cell_map
+    ]
+    labels_value = item.get("labels")
+    reasons_value = item.get("reasons")
+    return {
+        "text": str(item.get("text") or ""),
+        "pinyin": item.get("pinyin"),
+        "labels": [str(label) for label in labels_value] if isinstance(labels_value, list) else [],
+        "reasons": [str(reason) for reason in reasons_value]
+        if isinstance(reasons_value, list)
+        else [],
+        "cells": cell_indexes,
+        "char_start": char_start,
+        "char_end": char_end,
+        "box": _union_box([cell["box"] for cell in cell_boxes]),
+        "cell_boxes": cell_boxes,
+    }
+
+
+def _legacy_suspicious_items(record: dict[str, Any]) -> list[dict[str, Any] | str]:
+    """兼容旧转写结果里以字符串或字典列出的可疑项。"""
     raw = record.get("suspicious_tokens")
-    if not raw:
-        raw = [
-            item
-            for item in (record.get("tokens") or [])
-            if isinstance(item, dict) and item.get("suspicious")
+    if isinstance(raw, list):
+        return [item for item in raw if isinstance(item, (dict, str))]
+    raw_tokens = record.get("tokens")
+    if isinstance(raw_tokens, list):
+        return [
+            item for item in raw_tokens if isinstance(item, dict) and bool(item.get("suspicious"))
         ]
-    result: list[dict[str, Any]] = []
-    if not isinstance(raw, list):
-        return result
-    for item in raw:
-        if isinstance(item, str):
-            result.append({"text": item, "pinyin": None, "labels": [], "reasons": []})
-        elif isinstance(item, dict):
-            result.append(
-                {
-                    "text": str(item.get("text", "")),
-                    "pinyin": item.get("pinyin"),
-                    "labels": list(item.get("labels") or []),
-                    "reasons": [str(reason) for reason in (item.get("reasons") or [])],
-                }
-            )
-    return result
+    return []
 
 
-def build_recognition_lines(image_record: dict[str, Any]) -> list[dict[str, Any]]:
-    """把 transcribe.json 的单张图片记录转换为 Web 可编辑行。"""
+def build_recognition_lines(
+    image_record: dict[str, Any],
+    *,
+    detections: list[dict[str, Any]] | None = None,
+) -> list[dict[str, Any]]:
+    """把 transcribe.json 的单张图片记录转换为带坐标联动的 Web 可编辑行。
+
+    ``detections`` 是同一张图的推理框列表；``token.cells`` 记录的是该列表的
+    0 基索引。行内保存全部检测框，可疑词保存所属盲符框与在原文中的字符区间。
+    """
     lines: list[dict[str, Any]] = []
     raw_lines = image_record.get("lines")
     if not isinstance(raw_lines, list):
         return lines
+    cell_map = _index_detection_cells(detections)
     for index, entry in enumerate(raw_lines):
         if not isinstance(entry, dict):
             continue
@@ -177,19 +296,55 @@ def build_recognition_lines(image_record: dict[str, Any]) -> list[dict[str, Any]
             unknown_cells = max(0, int(unknown_cells or 0))
         except (TypeError, ValueError):
             unknown_cells = 0
-        suspicious_tokens = _public_suspicious_tokens(entry)
         try:
             line_no = int(entry.get("line", index + 1))
         except (TypeError, ValueError):
             line_no = index + 1
+
+        suspicious_tokens: list[dict[str, Any]] = []
+        raw_tokens = entry.get("tokens")
+        if isinstance(raw_tokens, list) and raw_tokens:
+            cursor = 0
+            for token in raw_tokens:
+                if not isinstance(token, dict):
+                    continue
+                token_text = str(token.get("text") or "")
+                start, end = cursor, cursor + len(token_text)
+                cursor = end
+                if bool(token.get("suspicious")):
+                    suspicious_tokens.append(
+                        _public_token(token, cell_map=cell_map, char_start=start, char_end=end)
+                    )
+        else:
+            for item in _legacy_suspicious_items(entry):
+                suspicious_tokens.append(_public_token(item, cell_map=cell_map))
+
+        line_boxes = [
+            {
+                "cell": cell["cell"],
+                "label": cell["label"],
+                "confidence": cell["confidence"],
+                "box": list(cell["box"]),
+            }
+            for cell in cell_map.values()
+            if cell.get("line") == line_no
+        ]
+        raw_count = entry.get("suspicious_tokens")
+        legacy_count = (
+            raw_count
+            if isinstance(raw_count, int) and not isinstance(raw_count, bool) and raw_count > 0
+            else 0
+        )
         lines.append(
             {
                 "line": line_no,
                 "text": text,
                 "original": text,
-                "suspicious": bool(suspicious_tokens) or unknown_cells > 0,
+                "suspicious": bool(suspicious_tokens) or unknown_cells > 0 or legacy_count > 0,
                 "suspicious_tokens": suspicious_tokens,
                 "changed": False,
+                "boxes": line_boxes,
+                "line_box": _union_box([box["box"] for box in line_boxes]),
             }
         )
     return lines
@@ -258,6 +413,9 @@ def _execute_pipeline(
     proofread = create_proofread(transcribe.run_ref)
     infer_images = inference["payload"].get("images") or []
     infer_image = infer_images[0] if infer_images and isinstance(infer_images[0], dict) else {}
+    detections = infer_image.get("detections")
+    if not isinstance(detections, list):
+        detections = []
     annotated_rel = infer_image.get("annotated")
     annotated_src = Path(inference["run_dir"]) / annotated_rel if annotated_rel else None
     return {
@@ -266,6 +424,7 @@ def _execute_pipeline(
         "transcribe_ref": transcribe.run_ref,
         "proofread_ref": proofread.run_ref,
         "image_record": image_record,
+        "detections": detections,
         "annotated_src": annotated_src,
         "enhanced_src": enhanced_src,
         "binary_src": binary_src,
@@ -331,6 +490,8 @@ def recognition_public(row: dict[str, Any]) -> dict[str, Any]:
         "id": row["id"],
         "title": row["title"],
         "original_filename": row["original_filename"],
+        "width": result.get("width"),
+        "height": result.get("height"),
         "status": row["status"],
         "review_status": row["review_status"],
         "student": student,
@@ -545,7 +706,10 @@ def create_recognition(
             threshold=threshold_value,
             preferred_phrases=phrases,
         )
-        lines = build_recognition_lines(pipeline["image_record"])
+        lines = build_recognition_lines(
+            pipeline["image_record"],
+            detections=pipeline.get("detections"),
+        )
         stats = recognition_stats(lines)
         media_dir = db.var_api_dir() / "recognitions" / str(recognition_id)
         annotated_path = _copy_media(pipeline["annotated_src"], media_dir / "annotated.jpg")

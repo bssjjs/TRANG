@@ -4,7 +4,7 @@ import { api, errorHint, errorMessage } from '../api'
 import { auth, isAdmin } from '../auth'
 import { roleLabel } from '../labels'
 import { toast } from '../ui'
-import { formatDateTime, formatPercent, formatScore } from '../util'
+import { formatDateTime, formatPercent, formatScore, formatThreshold } from '../util'
 import AppIcon from '../components/AppIcon.vue'
 import EmptyState from '../components/EmptyState.vue'
 
@@ -181,12 +181,6 @@ function formatText(value: unknown, fallback = '—'): string {
     }
   }
   return fallback
-}
-
-function formatThreshold(value: unknown): string {
-  const num = toFiniteNumber(value)
-  if (num === null) return '—'
-  return String(Number(num.toFixed(4)))
 }
 
 function formatRawNumber(value: number): string {

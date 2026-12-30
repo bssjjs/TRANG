@@ -1,7 +1,8 @@
 """盲文参考表与教材库：内置对照表、示例课文、收藏和转写候选词句。
 
 参考表由 ``odplatform.braille.tables`` 的规则生成，同一码位可能有多种角色时合并展示，
-并明确标注“已确认 / 初步 / 需结合语境 / 需数字符引导”，不把初步映射伪装成定论。
+并明确标注“已确认 / 初步 / 需结合语境 / 需数字符引导 / 未确认”；标点、字母等规则
+的来源写进 note，不把初步映射伪装成定论。
 """
 
 import re
@@ -18,21 +19,45 @@ BUILTIN_TEXTBOOKS: tuple[dict[str, str], ...] = (
     {
         "title": "静夜思（示例课文）",
         "description": "公版古诗，示例课文；可用于收藏并在转写时提供候选词句。",
+        "source": "公版古诗，李白《静夜思》，据《全唐诗》通行本整理，示例课文",
         "content": "静夜思\n床前明月光，疑是地上霜。\n举头望明月，低头思故乡。",
     },
     {
         "title": "春晓（示例课文）",
         "description": "公版古诗，示例课文；可用于收藏并在转写时提供候选词句。",
+        "source": "公版古诗，孟浩然《春晓》，据《全唐诗》通行本整理，示例课文",
         "content": "春晓\n春眠不觉晓，处处闻啼鸟。\n夜来风雨声，花落知多少。",
     },
     {
         "title": "登鹳雀楼（示例课文）",
         "description": "公版古诗，示例课文；可用于收藏并在转写时提供候选词句。",
+        "source": "公版古诗，王之涣《登鹳雀楼》，据《全唐诗》通行本整理，示例课文",
         "content": "登鹳雀楼\n白日依山尽，黄河入海流。\n欲穷千里目，更上一层楼。",
     },
 )
 
 _TONE_NAMES = {1: "阴平（一声）", 2: "阳平（二声）", 3: "上声（三声）", 4: "去声（四声）"}
+
+_SOURCE_URLS = {
+    tables.SOURCE_G1: tables.SOURCE_G1_URL,
+    tables.SOURCE_CBS: tables.SOURCE_CBS_URL,
+}
+
+
+def _format_sources(sources: list[str]) -> str:
+    """把来源名称去重并附上公开链接，写成参考表 note 中的来源说明。"""
+    formatted: list[str] = []
+    for source in sources:
+        url = _SOURCE_URLS.get(source)
+        text = f"{source}（{url}）" if url else source
+        if text not in formatted:
+            formatted.append(text)
+    return "来源：" + "；".join(formatted)
+
+
+def _format_cells(cells: tuple[tuple[int, ...], ...]) -> str:
+    """把多格标点的点位序列写成 (5)+(2,3) 这样的说明。"""
+    return "+".join("(" + ",".join(str(dot) for dot in pattern) + ")" for pattern in cells)
 
 
 def _merge_reference(
@@ -43,6 +68,7 @@ def _merge_reference(
     meaning: str,
     status: str,
     note: str = "",
+    source: str = "",
     auto_transcribe: bool = False,
 ) -> None:
     """把一个码位的角色合并进按 bNN 编号索引的参考表条目。"""
@@ -57,6 +83,7 @@ def _merge_reference(
             "meanings": [],
             "statuses": [],
             "notes": [],
+            "sources": [],
             "auto": False,
         },
     )
@@ -69,6 +96,9 @@ def _merge_reference(
             item[key].append(value)
     if note and note not in item["notes"]:
         item["notes"].append(note)
+    for part in (part.strip() for part in source.split("；")):
+        if part and part not in item["sources"]:
+            item["sources"].append(part)
     item["auto"] = item["auto"] or auto_transcribe
 
 
@@ -89,6 +119,7 @@ def build_reference_rows() -> list[dict[str, Any]]:
             meaning=value,
             status="已确认",
             note="；".join(notes),
+            source=tables.SOURCE_CORE,
             auto_transcribe=True,
         )
     for pattern, value in tables.FINALS.items():
@@ -103,6 +134,7 @@ def build_reference_rows() -> list[dict[str, Any]]:
             meaning=value,
             status="已确认",
             note=note,
+            source=tables.SOURCE_CORE,
             auto_transcribe=True,
         )
     for pattern, tone in tables.TONE_MARKS.items():
@@ -112,6 +144,7 @@ def build_reference_rows() -> list[dict[str, Any]]:
             category="声调",
             meaning=_TONE_NAMES.get(tone, str(tone)),
             status="已确认",
+            source=tables.SOURCE_CORE,
             auto_transcribe=True,
         )
     _merge_reference(
@@ -120,6 +153,7 @@ def build_reference_rows() -> list[dict[str, Any]]:
         category="数字",
         meaning="数字符（引导后面的数字）",
         status="需数字符引导",
+        source=f"{tables.SOURCE_CORE}；{tables.SOURCE_G1}",
         auto_transcribe=False,
     )
     for pattern, digit in tables.DIGITS.items():
@@ -130,37 +164,30 @@ def build_reference_rows() -> list[dict[str, Any]]:
             meaning=digit,
             status="需数字符引导",
             note="仅在前方有数字符时表示数字",
+            source=f"{tables.SOURCE_CORE}；{tables.SOURCE_G1}",
             auto_transcribe=False,
         )
-    for pattern, mark in tables.CONFIRMED_PUNCTUATION.items():
-        _merge_reference(
-            entries,
-            pattern,
-            category="标点",
-            meaning=mark,
-            status="已确认",
-            auto_transcribe=True,
-        )
-    for pattern, mark in tables.TENTATIVE_PUNCTUATION.items():
-        _merge_reference(
-            entries,
-            pattern,
-            category="标点",
-            meaning=mark,
-            status="初步",
-            note="语料中上下文有限，自动转写不直接作为定论",
-            auto_transcribe=True,
-        )
-    for pattern, pair in tables.PAIRED_PUNCTUATION.items():
-        _merge_reference(
-            entries,
-            pattern,
-            category="标点",
-            meaning=f"成对引号（{pair[0]} / {pair[1]}）",
-            status="初步",
-            note="按出现顺序交替输出前引号和后引号",
-            auto_transcribe=True,
-        )
+    for rule in tables.PUNCTUATION_RULES:
+        if rule.pair is not None:
+            meaning = f"{rule.pair[0]} / {rule.pair[1]}（{rule.name}）"
+        else:
+            meaning = f"{rule.text}（{rule.name}）"
+        status = "已确认" if rule.status == tables.STATUS_CONFIRMED else "初步"
+        note = rule.note
+        if len(rule.cells) > 1:
+            combination = f"组合标点共 {len(rule.cells)} 格：{_format_cells(rule.cells)}"
+            note = f"{note}；{combination}" if note else combination
+        for pattern in rule.cells:
+            _merge_reference(
+                entries,
+                pattern,
+                category="标点",
+                meaning=meaning,
+                status=status,
+                note=note,
+                source=rule.source,
+                auto_transcribe=rule.decode,
+            )
     for pattern in sorted(tables.SILENT_MARKS):
         _merge_reference(
             entries,
@@ -168,7 +195,8 @@ def build_reference_rows() -> list[dict[str, Any]]:
             category="标记",
             meaning="静音/分隔标记",
             status="初步",
-            note="无法确认标点或格式，自动转写时跳过、不输出字符",
+            note="现行盲文规范中该点位为冒号；DSBI 样本常作静默/分隔标记，自动转写时跳过、不输出字符，避免误写成冒号",
+            source=f"{tables.SOURCE_G1}；{tables.SOURCE_DSBI}",
             auto_transcribe=False,
         )
     for pattern, value in tables.INITIALS.items():
@@ -181,21 +209,52 @@ def build_reference_rows() -> list[dict[str, Any]]:
                 meaning=f"{value} → {contraction}（{_contraction_word(contraction)}）",
                 status="需结合语境",
                 note="省略韵母或声调时需结合词库与上下文消歧",
+                source=tables.SOURCE_CORE,
                 auto_transcribe=True,
             )
-    return [
-        {
-            "code": item["code"],
-            "mask": item["mask"],
-            "dots": item["dots"],
-            "category": " / ".join(item["categories"]),
-            "meaning": "；".join(item["meanings"]),
-            "status": " / ".join(item["statuses"]),
-            "note": "；".join(item["notes"]),
-            "auto_transcribe": item["auto"],
-        }
-        for item in sorted(entries.values(), key=lambda value: value["mask"])
-    ]
+    for rule in tables.LATIN_RULES:
+        category = "字母符号" if rule.is_sign else "字母"
+        meaning = rule.meaning if rule.is_sign else f"拉丁字母 {rule.meaning}"
+        status = "已确认" if rule.status == tables.STATUS_CONFIRMED else "初步"
+        _merge_reference(
+            entries,
+            rule.pattern,
+            category=category,
+            meaning=meaning,
+            status=status,
+            note=rule.note,
+            source=rule.source,
+            auto_transcribe=True,
+        )
+    for pattern in tables.UNASSIGNED_PATTERNS:
+        _merge_reference(
+            entries,
+            pattern,
+            category="未收录",
+            meaning="未收录点位模式",
+            status="未确认",
+            note="现行盲文核心规则与 g1 表中没有可核对的单格含义，解码输出未知占位并标为可疑",
+            source=tables.SOURCE_G1,
+            auto_transcribe=False,
+        )
+    rows: list[dict[str, Any]] = []
+    for item in sorted(entries.values(), key=lambda value: value["mask"]):
+        notes = [*item["notes"]]
+        if item["sources"]:
+            notes.append(_format_sources(item["sources"]))
+        rows.append(
+            {
+                "code": item["code"],
+                "mask": item["mask"],
+                "dots": item["dots"],
+                "category": " / ".join(item["categories"]),
+                "meaning": "；".join(item["meanings"]),
+                "status": " / ".join(item["statuses"]),
+                "note": "；".join(notes),
+                "auto_transcribe": item["auto"],
+            }
+        )
+    return rows
 
 
 def _contraction_word(pinyin: str) -> str:
@@ -245,13 +304,13 @@ def seed_reference(connection: sqlite3.Connection) -> None:
 
 
 def seed_builtin_textbooks(connection: sqlite3.Connection) -> None:
-    """首次初始化时写入示例课文。"""
+    """首次初始化时写入示例课文及其公开来源说明。"""
     now = db.utc_now()
     for item in BUILTIN_TEXTBOOKS:
         connection.execute(
-            "INSERT INTO textbooks(title, description, content, is_builtin, is_active, "
-            "created_by, created_at, updated_at) VALUES (?, ?, ?, 1, 1, NULL, ?, ?)",
-            (item["title"], item["description"], item["content"], now, now),
+            "INSERT INTO textbooks(title, description, content, source, is_builtin, is_active, "
+            "created_by, created_at, updated_at) VALUES (?, ?, ?, ?, 1, 1, NULL, ?, ?)",
+            (item["title"], item["description"], item["content"], item["source"], now, now),
         )
 
 
@@ -336,12 +395,13 @@ def create_textbook(
     now = db.utc_now()
     with db.db_session(db_path) as connection:
         cursor = connection.execute(
-            "INSERT INTO textbooks(title, description, content, is_builtin, is_active, "
-            "created_by, created_at, updated_at) VALUES (?, ?, ?, 0, ?, ?, ?, ?)",
+            "INSERT INTO textbooks(title, description, content, source, is_builtin, is_active, "
+            "created_by, created_at, updated_at) VALUES (?, ?, ?, ?, 0, ?, ?, ?, ?)",
             (
                 title,
                 payload.description.strip(),
                 payload.content,
+                payload.source.strip(),
                 1 if payload.is_active else 0,
                 actor_id,
                 now,
@@ -361,7 +421,7 @@ def update_textbook(
     user_id: int | None,
     db_path: Path | None = None,
 ) -> dict[str, Any]:
-    """修改教材的标题、简介、正文或启用状态。"""
+    """修改教材的标题、简介、来源、正文或启用状态。"""
     fields = payload.model_fields_set
     with db.db_session(db_path) as connection:
         row = connection.execute("SELECT * FROM textbooks WHERE id = ?", (textbook_id,)).fetchone()
@@ -375,17 +435,20 @@ def update_textbook(
             updates["title"] = title
         if "description" in fields and payload.description is not None:
             updates["description"] = payload.description.strip()
+        if "source" in fields and payload.source is not None:
+            updates["source"] = payload.source.strip()
         if "content" in fields and payload.content is not None:
             updates["content"] = payload.content
         if "is_active" in fields and payload.is_active is not None:
             updates["is_active"] = 1 if payload.is_active else 0
         connection.execute(
-            "UPDATE textbooks SET title = ?, description = ?, content = ?, is_active = ?, "
-            "updated_at = ? WHERE id = ?",
+            "UPDATE textbooks SET title = ?, description = ?, content = ?, source = ?, "
+            "is_active = ?, updated_at = ? WHERE id = ?",
             (
                 updates["title"],
                 updates["description"],
                 updates["content"],
+                updates["source"],
                 updates["is_active"],
                 db.utc_now(),
                 textbook_id,

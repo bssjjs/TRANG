@@ -249,6 +249,14 @@ CREATE TABLE exports (
 CREATE INDEX idx_exports_assignment ON exports(assignment_id);
 """
 
+# 迁移 3 回填内置教材来源时使用的固定文案；按当时内置的三篇公版古诗冻结，不随后续调整变化。
+_BUILTIN_TEXTBOOK_SOURCES_V3: dict[str, str] = {
+    "静夜思（示例课文）": "公版古诗，李白《静夜思》，据《全唐诗》通行本整理，示例课文",
+    "春晓（示例课文）": "公版古诗，孟浩然《春晓》，据《全唐诗》通行本整理，示例课文",
+    "登鹳雀楼（示例课文）": "公版古诗，王之涣《登鹳雀楼》，据《全唐诗》通行本整理，示例课文",
+}
+_BUILTIN_TEXTBOOK_FALLBACK_SOURCE_V3 = "公版古诗，据《全唐诗》通行本整理，示例课文"
+
 
 def _apply_migrations(connection: sqlite3.Connection) -> None:
     """按版本号执行尚未应用的迁移。"""
@@ -274,6 +282,23 @@ def _apply_migrations(connection: sqlite3.Connection) -> None:
         connection.execute(
             "INSERT INTO schema_migrations(version, applied_at) VALUES (?, ?)",
             (2, utc_now()),
+        )
+    if 3 not in applied:
+        columns = {str(row["name"]) for row in connection.execute("PRAGMA table_info(textbooks)")}
+        if "source" not in columns:
+            connection.execute("ALTER TABLE textbooks ADD COLUMN source TEXT NOT NULL DEFAULT ''")
+        for title, source in _BUILTIN_TEXTBOOK_SOURCES_V3.items():
+            connection.execute(
+                "UPDATE textbooks SET source = ? WHERE is_builtin = 1 AND title = ? AND source = ''",
+                (source, title),
+            )
+        connection.execute(
+            "UPDATE textbooks SET source = ? WHERE is_builtin = 1 AND source = ''",
+            (_BUILTIN_TEXTBOOK_FALLBACK_SOURCE_V3,),
+        )
+        connection.execute(
+            "INSERT INTO schema_migrations(version, applied_at) VALUES (?, ?)",
+            (3, utc_now()),
         )
 
 

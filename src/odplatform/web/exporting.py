@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import io
 import json
+import math
 import re
 import uuid
 import zipfile
@@ -50,6 +51,27 @@ def _done_label(page: dict[str, Any]) -> str:
     return REVIEW_STATUS_LABELS.get(page.get("review_status", "auto"), "自动转写（未人工校对）")
 
 
+def format_score(value: Any) -> str:
+    """把分数或平均分格式化为最多两位小数并去掉尾零。
+
+    与前端 ``formatScore`` 保持一致：95 → "95"，92.5 → "92.5"，
+    92.55 → "92.55"，92.0 → "92"，0 → "0"；空值、非数字与非有限数
+    返回 "—"，由调用方按上下文决定是否替换为“未填写”“暂无”等文案。
+    """
+    if value is None:
+        return "—"
+    try:
+        number = float(value)
+    except (TypeError, ValueError):
+        return "—"
+    if not math.isfinite(number):
+        return "—"
+    rounded = round(number, 2)
+    if rounded == 0:
+        return "0"
+    return f"{rounded:.2f}".rstrip("0").rstrip(".")
+
+
 def _grading_line(assignment: dict[str, Any]) -> str:
     grading = assignment.get("grading") or {}
     status = GRADING_STATUS_LABELS.get(grading.get("grading_status", "ungraded"), "未批改")
@@ -57,7 +79,7 @@ def _grading_line(assignment: dict[str, Any]) -> str:
     if grading.get("grade"):
         parts.append(f"等级：{grading['grade']}")
     if grading.get("score") is not None:
-        parts.append(f"分数：{grading['score']:g}")
+        parts.append(f"分数：{format_score(grading['score'])}")
     return "；".join(parts)
 
 
@@ -79,7 +101,10 @@ def _assignment_meta_rows(assignment: dict[str, Any]) -> list[tuple[str, str]]:
         ),
         ("批改状态", _grading_line(assignment).removeprefix("批改状态：")),
         ("批改等级", grading.get("grade") or "未填写"),
-        ("分数", f"{grading['score']:g}" if grading.get("score") is not None else "未填写"),
+        (
+            "分数",
+            format_score(grading["score"]) if grading.get("score") is not None else "未填写",
+        ),
         ("评语", grading.get("comment") or "无"),
         (
             "错点统计",
@@ -389,7 +414,7 @@ def _stats_text(stats: dict[str, Any]) -> str:
     )
     lines.append(f"页面总数：{summary['page_count']}，已人工校对：{summary['reviewed_page_count']}")
     average = summary["average_score"]
-    lines.append(f"平均分：{average:g}" if average is not None else "平均分：暂无")
+    lines.append(f"平均分：{format_score(average)}" if average is not None else "平均分：暂无")
     lines.append(
         f"错点总数：{summary['error_count']}（系统识别类 {summary['system_errors']} 条，"
         f"占比 {summary['system_error_ratio'] * 100:.1f}%；学生类 {summary['student_errors']} 条，"
@@ -406,7 +431,7 @@ def _stats_text(stats: dict[str, Any]) -> str:
     if not by_class:
         lines.append("（暂无数据）")
     for item in by_class:
-        average_text = f"{item['average_score']:g}" if item["average_score"] is not None else "—"
+        average_text = format_score(item["average_score"])
         lines.append(
             f"  {item['class_name']}：作业 {item['assignment_count']}，已批改 {item['graded_count']}，"
             f"平均分 {average_text}，系统识别类错点 {item['system_errors']}，"
@@ -417,7 +442,7 @@ def _stats_text(stats: dict[str, Any]) -> str:
     if not by_student:
         lines.append("（暂无数据）")
     for item in by_student:
-        average_text = f"{item['average_score']:g}" if item["average_score"] is not None else "—"
+        average_text = format_score(item["average_score"])
         lines.append(
             f"  {item['class_name'] or '未填写班级'} / {item['name']}：作业 {item['assignment_count']}，"
             f"已批改 {item['graded_count']}，平均分 {average_text}，系统识别类错点 "
@@ -429,7 +454,7 @@ def _stats_text(stats: dict[str, Any]) -> str:
         lines.append("（暂无数据）")
     for item in assignments:
         status = GRADING_STATUS_LABELS.get(item["grading_status"], "未批改")
-        score = f"{item['score']:g}" if item.get("score") is not None else "—"
+        score = format_score(item.get("score"))
         lines.append(
             f"  #{item['id']} {item['title']}｜{item['student']['class_name'] or '未填写班级'}/"
             f"{item['student']['name']}｜{item['assigned_date']}｜{status}｜等级："
@@ -473,7 +498,7 @@ def _stats_docx(stats: dict[str, Any]) -> bytes:
                 "页面与校对",
                 f"共 {summary['page_count']} 页，已人工校对 {summary['reviewed_page_count']} 页",
             ],
-            ["平均分", f"{average:g}" if average is not None else "暂无"],
+            ["平均分", format_score(average) if average is not None else "暂无"],
             [
                 "错点总数",
                 f"{summary['error_count']}（系统识别类 {summary['system_errors']} 条，"
@@ -508,7 +533,7 @@ def _stats_docx(stats: dict[str, Any]) -> bytes:
                     item["class_name"],
                     str(item["assignment_count"]),
                     str(item["graded_count"]),
-                    f"{item['average_score']:g}" if item["average_score"] is not None else "—",
+                    format_score(item["average_score"]),
                     str(item["system_errors"]),
                     str(item["student_errors"]),
                 ]
@@ -530,7 +555,7 @@ def _stats_docx(stats: dict[str, Any]) -> bytes:
                     item["name"],
                     str(item["assignment_count"]),
                     str(item["graded_count"]),
-                    f"{item['average_score']:g}" if item["average_score"] is not None else "—",
+                    format_score(item["average_score"]),
                     str(item["system_errors"]),
                     str(item["student_errors"]),
                 ]
@@ -565,7 +590,7 @@ def _stats_docx(stats: dict[str, Any]) -> bytes:
                     item["assigned_date"],
                     GRADING_STATUS_LABELS.get(item["grading_status"], "未批改"),
                     item.get("grade") or "—",
-                    f"{item['score']:g}" if item.get("score") is not None else "—",
+                    format_score(item.get("score")),
                     str(item["page_count"]),
                     str(item["reviewed_pages"]),
                     str(item["error_count"]),
