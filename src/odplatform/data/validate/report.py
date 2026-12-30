@@ -123,6 +123,15 @@ def render_markdown(payload: dict[str, Any]) -> str:
         f"标注文件缺失 {summary['counts']['label.missing']} 个；样本清单与 YOLO 标注不一致的样本 "
         f"{summary['counts']['label.inconsistent']} 张。"
     )
+    duplicates = summary.get("duplicates") or {}
+    duplicate_groups = duplicates.get(
+        "groups", summary["counts"]["image.duplicate"] + summary["counts"]["label.conflict"]
+    )
+    lines.append(
+        f"- 跨样本重复图像：重复组 {duplicate_groups} 组（涉及 {duplicates.get('images', 0)} 张）；"
+        f"同图同标警告 {summary['counts']['image.duplicate']} 组；"
+        f"同图异标冲突 {summary['counts']['label.conflict']} 组。"
+    )
     lines.append(
         f"- 划分：页面级泄漏 {summary['counts']['split.page_leak']} 处；"
         f"同书/同组跨集合警告 {summary['counts']['split.book_overlap'] + summary['counts']['split.group_overlap']} 条；"
@@ -175,6 +184,7 @@ def render_markdown(payload: dict[str, Any]) -> str:
         "## 说明",
         "",
         "- 小目标按原始图像中的标注框短边（`min(宽, 高)`）小于 16 像素统计；不改变训练输入尺寸。",
+        "- 跨样本重复图像按图片文件内容的 SHA-256 判定；同图同标只作警告，同图异标是错误，需先确认是否应合并样本或修正标注。",
         "- 同书跨集合若来自官方页面/图片级清单，这里保留官方划分并给出警告，不擅自重划；页面级泄漏才是错误。",
         "- 类别不均衡倍数与缺失类别只作训练提示；是否增广、重采样或调整类别权重由后续训练决定。",
         "",

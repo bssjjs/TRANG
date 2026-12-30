@@ -15,7 +15,7 @@ from collections import Counter, defaultdict
 from pathlib import Path
 from typing import Any
 
-from PIL import Image, ImageOps
+from PIL import Image, ImageOps, ImageStat
 
 from odplatform.common.fileio import atomic_write_text, read_json, read_jsonl, read_yaml, write_json
 from odplatform.common.paths import processed_dir
@@ -40,6 +40,8 @@ BOX_TOLERANCE = 0.05  # YOLO 标签坐标往返换算允许的像素误差
 IMBALANCE_WARN = 10.0  # 最多/最少类别的框数比达到这个值给出警告
 RARE_TRAIN = 10  # 训练集中少于这个框数的类别给出警告
 SMALL_RATIO_WARN = 0.2  # 小目标占比超过这个值给出警告
+HASH_CHUNK_SIZE = 1024 * 1024  # 计算图片内容指纹时每次读取的字节数
+BLANK_STDDEV = 1.0  # 灰度标准差低于该值视为纯色占位图，不参与重复图片比较
 
 SPLIT_NOTES = {
     "dsbi": "按 DSBI 官方清单划分：官方 26 页训练（其中固定留出 6 页做验证）、88 页测试；同一页的正面/背面总在同一集合，同一本书可能跨集合。",
@@ -52,6 +54,7 @@ REPORT_CODES = (
     "image.dimensions",
     "image.too_small",
     "image.exif_rotated",
+    "image.duplicate",
     "label.out_of_bounds",
     "label.unknown_class",
     "label.malformed",
@@ -60,6 +63,7 @@ REPORT_CODES = (
     "label.unexpected",
     "label.empty",
     "label.inconsistent",
+    "label.conflict",
     "label.small_targets",
     "split.coverage",
     "split.manifest_mismatch",
@@ -150,6 +154,7 @@ def check_dataset(cfg: DatasetConfig, run: Run) -> CheckReport:
         "max_height": None,
     }
     exif_rotated = 0
+    fingerprints: dict[str, list[tuple[Sample, Path]]] = defaultdict(list)
 
     for sample in samples:
         split = assignments.get(sample.id)
@@ -178,6 +183,7 @@ def check_dataset(cfg: DatasetConfig, run: Run) -> CheckReport:
         if split is None:
             continue
         image_path = yolo_dir / "images" / split / sample.id
+        label_path = yolo_dir / "labels" / split / _label_name(sample.id)
         if image_path.is_file():
             width, height, orientation = _image_problem(image_path, sample, add)
             if width is not None and height is not None:
@@ -186,14 +192,27 @@ def check_dataset(cfg: DatasetConfig, run: Run) -> CheckReport:
                 image_sizes["max_width"] = _max(image_sizes["max_width"], width)
                 image_sizes["min_height"] = _min(image_sizes["min_height"], height)
                 image_sizes["max_height"] = _max(image_sizes["max_height"], height)
+                if not _is_featureless(image_path):
+                    try:
+                        fingerprint = _file_sha256(image_path)
+                    except OSError as exc:
+                        add(
+                            "error",
+                            "image.unreadable",
+                            f"图像无法读取以计算内容指纹：{image_path}（{type(exc).__name__}: {exc}）",
+                            sample=sample.id,
+                        )
+                    else:
+                        fingerprints[fingerprint].append((sample, label_path))
             if orientation not in (None, 1):
                 exif_rotated += 1
-        _check_label(sample, yolo_dir / "labels" / split / _label_name(sample.id), classes, add)
+        _check_label(sample, label_path, classes, add)
 
     for split in SPLITS:
         split_stats[split]["classes_present"] = sum(
             1 for count in class_counts[split].values() if count > 0
         )
+    duplicates = _check_duplicate_images(fingerprints, yolo_dir, classes, add)
 
     if exif_rotated:
         add(
@@ -281,6 +300,7 @@ def check_dataset(cfg: DatasetConfig, run: Run) -> CheckReport:
         split_stats,
         image_sizes,
         exif_rotated,
+        duplicates,
         total_objects,
         small,
         ratio,
@@ -329,6 +349,154 @@ def _max(current: int | None, value: int) -> int:
 def _label_name(sample_id: str) -> str:
     """样本 ID 对应的 YOLO 标签相对路径。"""
     return Path(sample_id).with_suffix(".txt").as_posix()
+
+
+def _file_sha256(path: Path) -> str:
+    """流式读取文件并返回 SHA-256 十六进制摘要，避免把大图整张读进内存。"""
+    digest = hashlib.sha256()
+    with path.open("rb") as handle:
+        while chunk := handle.read(HASH_CHUNK_SIZE):
+            digest.update(chunk)
+    return digest.hexdigest()
+
+
+def _is_featureless(path: Path) -> bool:
+    """判断图像是否几乎没有任何明暗变化（纯色或空白占位图）。
+
+    这类图片不携带视觉内容，不作为“跨样本重复图片”比较对象：测试夹具、
+    上传占位图或误拍空白页常常是同一张纯色图，若参与比较会把无关样本误报为
+    同图异标。真正有内容的重复图片仍按字节指纹检查。
+    """
+    try:
+        with Image.open(path) as opened:
+            grayscale = ImageOps.grayscale(opened)
+            stat = ImageStat.Stat(grayscale)
+    except (OSError, ValueError):
+        return False
+    return len(stat.stddev) == 0 or float(stat.stddev[0]) < BLANK_STDDEV
+
+
+def _label_signature(
+    sample: Sample,
+    label_path: Path,
+    classes: list[str],
+) -> tuple[tuple[int, float, float, float, float], ...] | str | None:
+    """把标签文件解析成与空白、行序无关的内容签名。
+
+    Returns:
+        "unlabeled" 表示未标注且没有标签文件；元组是解析后的
+        （类别编号, x_center, y_center, 宽, 高）列表。标签缺失、畸形、与样本状态
+        矛盾或读取失败时返回 None，交由既有逐样本检查报告，跨样本比较跳过该组。
+    """
+    if sample.status == "unlabeled":
+        return None if label_path.exists() else "unlabeled"
+    if not label_path.is_file():
+        return None
+    try:
+        text = label_path.read_text(encoding="utf-8")
+    except (OSError, UnicodeDecodeError):
+        return None
+    lines = [line.strip() for line in text.splitlines() if line.strip()]
+    if sample.status == "no_objects":
+        return () if not lines else None
+    if not lines:
+        return None
+    signature: list[tuple[int, float, float, float, float]] = []
+    for line in lines:
+        parts = line.split()
+        if len(parts) != 5:
+            return None
+        try:
+            class_index = int(parts[0])
+            xc, yc, bw, bh = (float(value) for value in parts[1:])
+        except ValueError:
+            return None
+        if class_index < 0 or class_index >= len(classes):
+            return None
+        if not all(math.isfinite(value) for value in (xc, yc, bw, bh)) or bw <= 0 or bh <= 0:
+            return None
+        signature.append((class_index, xc, yc, bw, bh))
+    return tuple(sorted(signature))
+
+
+def _duplicate_member_text(sample: Sample, label_path: Path, yolo_dir: Path) -> str:
+    """写出冲突组里一个样本及其标注文件的位置，便于直接定位。"""
+    if sample.status == "unlabeled":
+        return f"{sample.id}（未标注，无标签文件）"
+    relative = label_path.relative_to(yolo_dir).as_posix()
+    return f"{sample.id}（{relative}）"
+
+
+def _check_duplicate_images(
+    fingerprints: dict[str, list[tuple[Sample, Path]]],
+    yolo_dir: Path,
+    classes: list[str],
+    add: Any,
+) -> dict[str, int]:
+    """按内容指纹检查跨样本重复图片：同图同标警告，同图异标报错。
+
+    Returns:
+        实际可比较并报告的重复组统计：``groups`` 为组数、``images`` 为涉及图片数、
+        ``conflict_groups`` 为同图异标冲突组数。
+    """
+    duplicate_groups = sorted(
+        ((digest, members) for digest, members in fingerprints.items() if len(members) > 1),
+        key=lambda item: sorted(sample.id for sample, _ in item[1]),
+    )
+    evaluated: list[
+        tuple[
+            str,
+            list[tuple[Sample, Path]],
+            list[tuple[tuple[int, float, float, float, float], ...] | str],
+        ]
+    ] = []
+    for digest, members in duplicate_groups:
+        ordered = sorted(members, key=lambda item: item[0].id)
+        signatures: list[tuple[tuple[int, float, float, float, float], ...] | str] = []
+        skip = False
+        for sample, label_path in ordered:
+            signature = _label_signature(sample, label_path, classes)
+            if signature is None:
+                skip = True
+                break
+            signatures.append(signature)
+        if skip:
+            continue
+        evaluated.append((digest, ordered, signatures))
+
+    total_groups = len(evaluated)
+    total_images = sum(len(members) for _, members, _ in evaluated)
+    conflict_groups = sum(1 for _, _, signatures in evaluated if len(set(signatures)) > 1)
+    for number, (digest, members, signatures) in enumerate(evaluated, start=1):
+        group_text = (
+            f"第 {number}/{total_groups} 组；共 {total_groups} 组、涉及 {total_images} 张图片"
+        )
+        if len(set(signatures)) > 1:
+            details = "、".join(
+                _duplicate_member_text(sample, label_path, yolo_dir)
+                for sample, label_path in members
+            )
+            add(
+                "error",
+                "label.conflict",
+                f"同图异标冲突（{group_text}）：{len(members)} 张图片字节完全相同"
+                f"（SHA-256 {digest[:12]}…），但标注内容不一致：{details}。",
+                sample=members[0][0].id,
+            )
+        else:
+            ids = "、".join(sample.id for sample, _ in members)
+            add(
+                "warning",
+                "image.duplicate",
+                f"重复图片（{group_text}）：{len(members)} 张图片字节完全相同"
+                f"（SHA-256 {digest[:12]}…），样本：{ids}；标注内容一致。",
+                sample=members[0][0].id,
+            )
+    return {
+        "groups": total_groups,
+        "images": total_images,
+        "conflict_groups": conflict_groups,
+    }
 
 
 def _read_provenance(path: Path, samples: list[Sample]) -> dict[str, dict[str, Any]]:
@@ -864,6 +1032,7 @@ def _build_payload(
     split_stats: dict[str, dict[str, int]],
     image_sizes: dict[str, int | None],
     exif_rotated: int,
+    duplicates: dict[str, int],
     total_objects: int,
     small: int,
     small_ratio: float,
@@ -899,6 +1068,7 @@ def _build_payload(
         "imbalance_text": imbalance_text,
         "image_sizes": image_sizes,
         "exif_rotated": exif_rotated,
+        "duplicates": duplicates,
         "counts": counts,
     }
     payload: dict[str, Any] = {

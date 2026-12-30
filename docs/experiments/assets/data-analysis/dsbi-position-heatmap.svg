@@ -1,0 +1,57 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="640" height="590" viewBox="0 0 640 590" font-family="Microsoft YaHei, Noto Sans SC, PingFang SC, sans-serif">
+<rect width="100%" height="100%" fill="#ffffff"/>
+<text x="24" y="30" font-size="18" font-weight="700" fill="#111827">DSBI 标注框中心 4×4 位置分布</text>
+<text x="24" y="50" font-size="12" fill="#6b7280">n=91,255；归一化中心坐标，(0,0)=左上角；单元格内为该区域占全部框的比例</text>
+<text x="24" y="80" font-size="11" fill="#6b7280">横向：页面左 → 右</text>
+<text x="86" y="312" font-size="11" fill="#6b7280" text-anchor="middle" transform="rotate(-90 86 312)">纵向：页面顶部 → 底部</text>
+<rect x="98" y="96" width="108" height="108" rx="6" fill="#d7e3fb" stroke="#dbeafe"/>
+<text x="152.0" y="147.0" font-size="17" font-weight="700" fill="#111827" text-anchor="middle">4.69%</text>
+<text x="152.0" y="167.0" font-size="11" fill="#111827" text-anchor="middle">4,278 个</text>
+<rect x="214" y="96" width="108" height="108" rx="6" fill="#7494e8" stroke="#dbeafe"/>
+<text x="268.0" y="147.0" font-size="17" font-weight="700" fill="#ffffff" text-anchor="middle">6.90%</text>
+<text x="268.0" y="167.0" font-size="11" fill="#ffffff" text-anchor="middle">6,296 个</text>
+<rect x="330" y="96" width="108" height="108" rx="6" fill="#7594e8" stroke="#dbeafe"/>
+<text x="384.0" y="147.0" font-size="17" font-weight="700" fill="#ffffff" text-anchor="middle">6.88%</text>
+<text x="384.0" y="167.0" font-size="11" fill="#ffffff" text-anchor="middle">6,275 个</text>
+<rect x="446" y="96" width="108" height="108" rx="6" fill="#e4edfd" stroke="#dbeafe"/>
+<text x="500.0" y="147.0" font-size="17" font-weight="700" fill="#111827" text-anchor="middle">4.40%</text>
+<text x="500.0" y="167.0" font-size="11" fill="#111827" text-anchor="middle">4,014 个</text>
+<rect x="98" y="212" width="108" height="108" rx="6" fill="#94adee" stroke="#dbeafe"/>
+<text x="152.0" y="263.0" font-size="17" font-weight="700" fill="#111827" text-anchor="middle">6.18%</text>
+<text x="152.0" y="283.0" font-size="11" fill="#111827" text-anchor="middle">5,644 个</text>
+<rect x="214" y="212" width="108" height="108" rx="6" fill="#1f50d8" stroke="#dbeafe"/>
+<text x="268.0" y="263.0" font-size="17" font-weight="700" fill="#ffffff" text-anchor="middle">8.78%</text>
+<text x="268.0" y="283.0" font-size="11" fill="#ffffff" text-anchor="middle">8,016 个</text>
+<rect x="330" y="212" width="108" height="108" rx="6" fill="#1d4ed8" stroke="#dbeafe"/>
+<text x="384.0" y="263.0" font-size="17" font-weight="700" fill="#ffffff" text-anchor="middle">8.84%</text>
+<text x="384.0" y="283.0" font-size="11" fill="#ffffff" text-anchor="middle">8,066 个</text>
+<rect x="446" y="212" width="108" height="108" rx="6" fill="#a7bcf2" stroke="#dbeafe"/>
+<text x="500.0" y="263.0" font-size="17" font-weight="700" fill="#111827" text-anchor="middle">5.77%</text>
+<text x="500.0" y="283.0" font-size="11" fill="#111827" text-anchor="middle">5,266 个</text>
+<rect x="98" y="328" width="108" height="108" rx="6" fill="#aabff2" stroke="#dbeafe"/>
+<text x="152.0" y="379.0" font-size="17" font-weight="700" fill="#111827" text-anchor="middle">5.70%</text>
+<text x="152.0" y="399.0" font-size="11" fill="#111827" text-anchor="middle">5,204 个</text>
+<rect x="214" y="328" width="108" height="108" rx="6" fill="#456edf" stroke="#dbeafe"/>
+<text x="268.0" y="379.0" font-size="17" font-weight="700" fill="#ffffff" text-anchor="middle">7.95%</text>
+<text x="268.0" y="399.0" font-size="11" fill="#ffffff" text-anchor="middle">7,258 个</text>
+<rect x="330" y="328" width="108" height="108" rx="6" fill="#416bdf" stroke="#dbeafe"/>
+<text x="384.0" y="379.0" font-size="17" font-weight="700" fill="#ffffff" text-anchor="middle">8.04%</text>
+<text x="384.0" y="399.0" font-size="11" fill="#ffffff" text-anchor="middle">7,337 个</text>
+<rect x="446" y="328" width="108" height="108" rx="6" fill="#bbccf5" stroke="#dbeafe"/>
+<text x="500.0" y="379.0" font-size="17" font-weight="700" fill="#111827" text-anchor="middle">5.32%</text>
+<text x="500.0" y="399.0" font-size="11" fill="#111827" text-anchor="middle">4,853 个</text>
+<rect x="98" y="444" width="108" height="108" rx="6" fill="#e2ecfd" stroke="#dbeafe"/>
+<text x="152.0" y="495.0" font-size="17" font-weight="700" fill="#111827" text-anchor="middle">4.44%</text>
+<text x="152.0" y="515.0" font-size="11" fill="#111827" text-anchor="middle">4,056 个</text>
+<rect x="214" y="444" width="108" height="108" rx="6" fill="#9fb6f0" stroke="#dbeafe"/>
+<text x="268.0" y="495.0" font-size="17" font-weight="700" fill="#111827" text-anchor="middle">5.94%</text>
+<text x="268.0" y="515.0" font-size="11" fill="#111827" text-anchor="middle">5,419 个</text>
+<rect x="330" y="444" width="108" height="108" rx="6" fill="#9cb4f0" stroke="#dbeafe"/>
+<text x="384.0" y="495.0" font-size="17" font-weight="700" fill="#111827" text-anchor="middle">6.00%</text>
+<text x="384.0" y="515.0" font-size="11" fill="#111827" text-anchor="middle">5,478 个</text>
+<rect x="446" y="444" width="108" height="108" rx="6" fill="#eff6ff" stroke="#dbeafe"/>
+<text x="500.0" y="495.0" font-size="17" font-weight="700" fill="#111827" text-anchor="middle">4.16%</text>
+<text x="500.0" y="515.0" font-size="11" fill="#111827" text-anchor="middle">3,795 个</text>
+<text x="98" y="580" font-size="11" fill="#6b7280">四角 r1c1 / r1c4 / r4c1 / r4c4 合计 17.69%；中心四格 r2c2 / r2c3 / r3c2 / r3c3 合计 33.62%。</text>
+<text x="98" y="598" font-size="11" fill="#6b7280">注：位置图为原始像素坐标口径，未受训练缩放影响。</text>
+</svg>
