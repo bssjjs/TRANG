@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import io
 import json
-import math
 import re
 import uuid
 import zipfile
@@ -21,6 +20,7 @@ from odplatform.web import db
 from odplatform.web.assignments import get_assignment
 from odplatform.web.errors import InvalidInputError, NotFoundError
 from odplatform.web.recognition import recognition_media_path
+from odplatform.web.scores import format_score
 from odplatform.web.statistics import statistics_overview
 
 EXPORT_FORMATS = ("txt", "docx", "images")
@@ -49,27 +49,6 @@ def _now_local() -> str:
 
 def _done_label(page: dict[str, Any]) -> str:
     return REVIEW_STATUS_LABELS.get(page.get("review_status", "auto"), "自动转写（未人工校对）")
-
-
-def format_score(value: Any) -> str:
-    """把分数或平均分格式化为最多两位小数并去掉尾零。
-
-    与前端 ``formatScore`` 保持一致：95 → "95"，92.5 → "92.5"，
-    92.55 → "92.55"，92.0 → "92"，0 → "0"；空值、非数字与非有限数
-    返回 "—"，由调用方按上下文决定是否替换为“未填写”“暂无”等文案。
-    """
-    if value is None:
-        return "—"
-    try:
-        number = float(value)
-    except (TypeError, ValueError):
-        return "—"
-    if not math.isfinite(number):
-        return "—"
-    rounded = round(number, 2)
-    if rounded == 0:
-        return "0"
-    return f"{rounded:.2f}".rstrip("0").rstrip(".")
 
 
 def _grading_line(assignment: dict[str, Any]) -> str:

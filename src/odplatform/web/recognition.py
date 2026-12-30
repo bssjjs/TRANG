@@ -17,6 +17,7 @@ from typing import Any
 from odplatform.braille.errors import BrailleInputError
 from odplatform.braille.preprocess import (
     PreprocessParams,
+    assess_framing,
     preprocess_image,
     read_image,
 )
@@ -116,6 +117,10 @@ def _preflight_quality(image_bytes: bytes, suffix: str) -> dict[str, Any]:
                 hint="请确认文件是完整、可打开的图片后重新上传",
             ) from exc
         quality = result.quality
+        framing_issues = assess_framing(result.grayscale)
+        if framing_issues:
+            quality.issues.extend(framing_issues)
+            quality.ok = False
         if not quality.ok:
             detail = "、".join(quality.issues) if quality.issues else "未达到最低质量要求"
             raise QualityError(

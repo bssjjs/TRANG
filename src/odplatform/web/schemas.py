@@ -7,6 +7,8 @@ from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
+from odplatform.web.model_info import THRESHOLD_MAX, THRESHOLD_MIN
+
 Role = Literal["admin", "teacher"]
 Grade = Literal["优秀", "良好", "合格", "待改进"]
 GradingStatus = Literal["ungraded", "in_progress", "graded"]
@@ -138,7 +140,7 @@ class RecognitionUpdate(StrictModel):
 class RecognitionRerun(StrictModel):
     """复用原图重新识别；未传字段沿用上次设置。"""
 
-    threshold: float | None = Field(default=None, ge=0.0001, le=1.0)
+    threshold: float | None = Field(default=None, ge=THRESHOLD_MIN, le=THRESHOLD_MAX)
     use_textbook: bool | None = None
     textbook_id: int | None = None
 
@@ -201,7 +203,7 @@ class GradingErrorUpdate(StrictModel):
 class ThresholdUpdate(StrictModel):
     """修改 Web 识别阈值；传 null 恢复模型卡默认阈值。"""
 
-    threshold: float | None = Field(default=None, ge=0.0001, le=1.0)
+    threshold: float | None = Field(default=None, ge=THRESHOLD_MIN, le=THRESHOLD_MAX)
 
 
 class AssignmentExportRequest(StrictModel):

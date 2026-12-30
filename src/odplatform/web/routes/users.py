@@ -4,9 +4,9 @@ from __future__ import annotations
 
 from typing import Any, Literal
 
-from fastapi import APIRouter
+from fastapi import APIRouter, Request
 
-from odplatform.web import users
+from odplatform.web import audit, users
 from odplatform.web.deps import AdminUser
 from odplatform.web.schemas import ResetPasswordRequest, UserCreate, UserUpdate
 
@@ -29,9 +29,18 @@ def list_users(
 def create_user(
     payload: UserCreate,
     admin: AdminUser,
+    request: Request,
 ) -> dict[str, Any]:
     """创建账号；未填写初始密码时自动生成，明文只在本次响应返回一次。"""
     created, initial_password = users.create_user(payload, actor_id=int(admin["id"]))
+    audit.log_event(
+        action="user.create",
+        user=admin,
+        request=request,
+        target_type="user",
+        target_id=created["id"],
+        detail=f"创建账号 {created['username']}（角色：{created['role']}）",
+    )
     return {"user": created, "initial_password": initial_password}
 
 
@@ -49,15 +58,27 @@ def update_user(
     user_id: int,
     payload: UserUpdate,
     admin: AdminUser,
+    request: Request,
 ) -> dict[str, Any]:
     """管理员更新账号；角色或启停变化会使旧令牌失效。"""
-    return {"user": users.update_user(user_id, payload, actor_id=int(admin["id"]))}
+    updated = users.update_user(user_id, payload, actor_id=int(admin["id"]))
+    changed = "、".join(sorted(payload.model_fields_set)) or "无字段"
+    audit.log_event(
+        action="user.update",
+        user=admin,
+        request=request,
+        target_type="user",
+        target_id=user_id,
+        detail=f"更新账号 {updated['username']}：{changed}",
+    )
+    return {"user": updated}
 
 
 @router.post("/{user_id}/reset-password", summary="管理员重置账号密码")
 def reset_password(
     user_id: int,
     admin: AdminUser,
+    request: Request,
     payload: ResetPasswordRequest | None = None,
 ) -> dict[str, Any]:
     """重置账号口令并强制下次登录改密；不传密码时自动生成。"""
@@ -65,5 +86,13 @@ def reset_password(
         user_id,
         payload.password if payload is not None else None,
         actor_id=int(admin["id"]),
+    )
+    audit.log_event(
+        action="user.reset_password",
+        user=admin,
+        request=request,
+        target_type="user",
+        target_id=user_id,
+        detail=f"重置账号 {updated['username']} 的密码，旧令牌已失效",
     )
     return {"user": updated, "initial_password": initial_password}

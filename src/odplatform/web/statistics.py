@@ -17,6 +17,7 @@ from odplatform.web.assignments import (
     ERROR_TYPE_LABELS,
 )
 from odplatform.web.errors import InvalidInputError
+from odplatform.web.scores import mean_score
 
 ALL_ERROR_TYPES = [code for codes in ERROR_TYPE_GROUPS.values() for code in codes]
 
@@ -212,7 +213,7 @@ def _by_class(
                 "class_name": class_name,
                 "assignment_count": bucket["assignment_count"],
                 "graded_count": bucket["graded_count"],
-                "average_score": round(sum(scores) / len(scores), 2) if scores else None,
+                "average_score": mean_score(scores),
                 "error_count": total,
                 "system_errors": system_errors,
                 "student_errors": student_errors,
@@ -260,7 +261,7 @@ def _by_student(
                 "class_name": bucket["class_name"],
                 "assignment_count": bucket["assignment_count"],
                 "graded_count": bucket["graded_count"],
-                "average_score": round(sum(scores) / len(scores), 2) if scores else None,
+                "average_score": mean_score(scores),
                 "error_count": total,
                 "system_errors": system_errors,
                 "student_errors": student_errors,
@@ -295,7 +296,7 @@ def statistics_overview(
     in_progress = sum(1 for item in assignments if item["grading_status"] == "in_progress")
     ungraded = sum(1 for item in assignments if item["grading_status"] == "ungraded")
     scored = [item["score"] for item in assignments if item["score"] is not None]
-    average_score = round(sum(scored) / len(scored), 2) if scored else None
+    average_score = mean_score(scored)
     error_types = [
         {
             "code": code,

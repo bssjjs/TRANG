@@ -17,6 +17,13 @@ from odplatform.web import db
 from odplatform.web.errors import InvalidInputError, ServiceUnavailableError
 
 THRESHOLD_SETTING_KEY = "recognition_threshold"
+THRESHOLD_MIN = 0.0001
+THRESHOLD_MAX = 1.0
+
+
+def _valid_threshold(value: float) -> bool:
+    """判断阈值是否为有限数值且落在设置源允许的闭区间内。"""
+    return math.isfinite(value) and THRESHOLD_MIN <= value <= THRESHOLD_MAX
 
 
 def _load_card() -> tuple[dict[str, Any], dict[str, Any]]:
@@ -41,7 +48,7 @@ def _parse_threshold(raw: str | None) -> float | None:
         value = float(raw)
     except ValueError:
         return None
-    if not math.isfinite(value) or not (0 < value <= 1):
+    if not _valid_threshold(value):
         return None
     return value
 
@@ -56,9 +63,9 @@ def resolve_threshold(
 ) -> tuple[float, str]:
     """计算本次识别使用的阈值与来源（request / web_setting / model_card）。"""
     if requested is not None:
-        if not math.isfinite(requested) or not (0 < requested <= 1):
+        if not _valid_threshold(requested):
             raise InvalidInputError(
-                "识别阈值必须在 0 到 1 之间（不含 0）",
+                f"识别阈值必须在 {THRESHOLD_MIN:g} 到 {THRESHOLD_MAX:g} 之间",
                 hint="例如填 0.15；数值越大，保留的检测框越少",
             )
         return float(requested), "request"
@@ -73,9 +80,13 @@ def resolve_threshold(
         raise ServiceUnavailableError(
             "模型卡缺少有效的默认阈值", hint="请重新归档模型或检查模型卡的 threshold 字段"
         ) from exc
-    if not math.isfinite(value) or not (0 < value <= 1):
+    if not _valid_threshold(value):
         raise ServiceUnavailableError(
-            "模型卡默认阈值不合法", hint="请检查模型卡的 threshold.selected"
+            "模型卡默认阈值不合法",
+            hint=(
+                "请检查模型卡的 threshold.selected，"
+                f"阈值需在 {THRESHOLD_MIN:g} 到 {THRESHOLD_MAX:g} 之间"
+            ),
         )
     return value, "model_card"
 
@@ -140,8 +151,11 @@ def set_threshold(threshold: float | None, *, db_path: Path | None = None) -> di
         if threshold is None:
             connection.execute("DELETE FROM settings WHERE key = ?", (THRESHOLD_SETTING_KEY,))
         else:
-            if not math.isfinite(threshold) or not (0 < threshold <= 1):
-                raise InvalidInputError("识别阈值必须在 0 到 1 之间（不含 0）")
+            if not _valid_threshold(threshold):
+                raise InvalidInputError(
+                    f"识别阈值必须在 {THRESHOLD_MIN:g} 到 {THRESHOLD_MAX:g} 之间",
+                    hint="例如填 0.15；数值越大，保留的检测框越少",
+                )
             db.set_setting(connection, THRESHOLD_SETTING_KEY, f"{float(threshold):g}")
         connection.commit()
     return model_info(db_path=db_path)

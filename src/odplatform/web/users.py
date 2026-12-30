@@ -48,6 +48,14 @@ def _read_secret(connection: sqlite3.Connection) -> str:
     return db.get_token_secret(connection)
 
 
+def _clean_display_name(value: str) -> str:
+    """去除显示姓名首尾空白并校验非空，避免纯空格被存成空姓名。"""
+    cleaned = value.strip()
+    if not cleaned:
+        raise InvalidInputError("姓名不能为空", hint="请填写非空的显示姓名")
+    return cleaned
+
+
 def login(username: str, password: str, *, db_path: Path | None = None) -> dict[str, Any]:
     """校验用户名与口令，更新最近登录时间并签发令牌。"""
     clean_username = username.strip()
@@ -174,6 +182,7 @@ def create_user(
     """管理员创建账号，返回账号资料与首次初始口令（只在这里返回一次）。"""
     raw_password = payload.password or security.generate_password()
     security.validate_password(raw_password)
+    display_name = _clean_display_name(payload.display_name)
     now = db.utc_now()
     with db.db_session(db_path) as connection:
         try:
@@ -184,7 +193,7 @@ def create_user(
                 (
                     payload.username.strip(),
                     security.hash_password(raw_password),
-                    payload.display_name.strip(),
+                    display_name,
                     payload.role,
                     now,
                     now,
@@ -224,9 +233,7 @@ def update_user(
             new_active = payload.is_active
         new_display = target["display_name"]
         if "display_name" in fields and payload.display_name is not None:
-            new_display = payload.display_name.strip()
-            if not new_display:
-                raise InvalidInputError("姓名不能为空")
+            new_display = _clean_display_name(payload.display_name)
 
         removing_admin = (
             target["role"] == "admin"

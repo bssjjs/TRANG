@@ -6,6 +6,7 @@
 
 from __future__ import annotations
 
+import json
 import re
 import sqlite3
 from datetime import date
@@ -61,18 +62,44 @@ def _text(value: Any, field: str, *, required: bool = False, max_length: int = 5
 
 
 def _date_text(value: Any, field: str, *, required: bool = False) -> str | None:
-    if value is None or value == "":
+    """校验日期文本并返回规范的 YYYY-MM-DD；可选字段留空视为未填。"""
+    if value is None:
         if required:
             raise InvalidInputError(f"{field}不能为空")
         return None
     if not isinstance(value, str):
         raise InvalidInputError(f"{field}必须是 YYYY-MM-DD 格式的文本")
     cleaned = value.strip()
+    if not cleaned:
+        if required:
+            raise InvalidInputError(f"{field}不能为空")
+        return None
+    if _DATE_FILTER_PATTERN.fullmatch(cleaned) is None:
+        raise InvalidInputError(
+            f"{field}必须是 YYYY-MM-DD 格式的日期",
+            hint="请使用 YYYY-MM-DD 格式，例如 2026-12-29",
+        )
     try:
-        date.fromisoformat(cleaned)
+        parsed = date.fromisoformat(cleaned)
     except ValueError as exc:
-        raise InvalidInputError(f"{field}必须是 YYYY-MM-DD 格式") from exc
-    return cleaned
+        raise InvalidInputError(
+            f"{field}不是有效的 YYYY-MM-DD 日期",
+            hint="请检查月份和日期是否存在，例如 2026-02-30 并不存在",
+        ) from exc
+    return parsed.isoformat()
+
+
+def _existing_date(value: Any) -> str | None:
+    """把数据库中已有的日期规范为 YYYY-MM-DD；无法解析的历史值原样返回。"""
+    if value is None:
+        return None
+    cleaned = str(value).strip()
+    if not cleaned:
+        return None
+    try:
+        return date.fromisoformat(cleaned).isoformat()
+    except ValueError:
+        return cleaned
 
 
 def _filter_date(value: str | None, *, field: str, label: str) -> str | None:
@@ -134,15 +161,25 @@ def list_students(
     *,
     q: str | None = None,
     class_name: str | None = None,
+    created_from: str | None = None,
+    created_to: str | None = None,
     limit: int = 100,
     offset: int = 0,
     db_path: Path | None = None,
 ) -> dict[str, Any]:
-    """按姓名/学号/班级/备注搜索学生。"""
+    """按姓名/学号/班级/备注搜索学生，并可按建档日期区间（本地日期，含两端）筛选。"""
     if limit < 1 or limit > 500:
         raise InvalidInputError("limit 必须在 1 到 500 之间")
     if offset < 0:
         raise InvalidInputError("offset 不能为负数")
+    cleaned_from = _filter_date(created_from, field="created_from", label="建档开始日期")
+    cleaned_to = _filter_date(created_to, field="created_to", label="建档结束日期")
+    if cleaned_from and cleaned_to and cleaned_from > cleaned_to:
+        raise InvalidInputError(
+            "建档日期筛选的开始日期不能晚于结束日期",
+            hint="请确认 created_from 不晚于 created_to 后重新查询",
+            status_code=400,
+        )
     conditions: list[str] = []
     params: list[Any] = []
     if q and q.strip():
@@ -155,6 +192,12 @@ def list_students(
     if class_name and class_name.strip():
         conditions.append("class_name = ?")
         params.append(class_name.strip())
+    if cleaned_from is not None:
+        conditions.append("date(created_at, 'localtime') >= ?")
+        params.append(cleaned_from)
+    if cleaned_to is not None:
+        conditions.append("date(created_at, 'localtime') <= ?")
+        params.append(cleaned_to)
     where = f"WHERE {' AND '.join(conditions)}" if conditions else ""
     with db.db_session(db_path) as connection:
         total = connection.execute(
@@ -251,16 +294,24 @@ def update_student(
 
 
 def delete_student(student_id: int, *, db_path: Path | None = None) -> dict[str, Any]:
-    """删除没有作业记录的学生；已有作业的学生必须先处理作业。"""
+    """删除没有作业或识别记录的学生；仍有引用时拒绝删除以保留记录归属。"""
     with db.db_session(db_path) as connection:
         _get_student_row(connection, student_id)
-        count = connection.execute(
+        references: list[str] = []
+        assignment_count = connection.execute(
             "SELECT COUNT(*) AS total FROM assignments WHERE student_id = ?", (student_id,)
         ).fetchone()
-        if count and int(count["total"]) > 0:
+        if assignment_count and int(assignment_count["total"]) > 0:
+            references.append(f"{int(assignment_count['total'])} 份作业")
+        recognition_count = connection.execute(
+            "SELECT COUNT(*) AS total FROM recognitions WHERE student_id = ?", (student_id,)
+        ).fetchone()
+        if recognition_count and int(recognition_count["total"]) > 0:
+            references.append(f"{int(recognition_count['total'])} 条识别记录")
+        if references:
             raise ConflictError(
-                "该学生已有作业记录，不能删除",
-                hint="可保留学生资料，或先删除/迁移该学生的作业",
+                f"该学生已有{'、'.join(references)}，不能删除",
+                hint="可保留学生资料，或先删除/迁移该学生的作业与识别记录",
             )
         connection.execute("DELETE FROM students WHERE id = ?", (student_id,))
         connection.commit()
@@ -295,23 +346,26 @@ def _error_public(row: dict[str, Any]) -> dict[str, Any]:
 
 
 def _fetch_grading(connection: sqlite3.Connection, assignment_id: int) -> dict[str, Any]:
+    """读取批改记录；尚未创建时返回默认结构，不在读路径写入数据库。"""
     row = connection.execute(
         "SELECT * FROM gradings WHERE assignment_id = ?", (assignment_id,)
     ).fetchone()
     if row is None:
-        now = _now()
-        connection.execute(
-            """
-            INSERT INTO gradings (assignment_id, grading_status, updated_at)
-            VALUES (?, 'ungraded', ?)
-            """,
-            (assignment_id, now),
-        )
-        connection.commit()
-        row = connection.execute(
-            "SELECT * FROM gradings WHERE assignment_id = ?", (assignment_id,)
-        ).fetchone()
-    return _grading_public(dict(row))  # type: ignore[arg-type]
+        return _grading_public({"assignment_id": assignment_id})
+    return _grading_public(dict(row))
+
+
+def _ensure_grading_row(
+    connection: sqlite3.Connection, assignment_id: int, *, now: str | None = None
+) -> None:
+    """确保批改记录存在；只在真正写入或开始批改时创建默认行。"""
+    connection.execute(
+        """
+        INSERT OR IGNORE INTO gradings (assignment_id, grading_status, updated_at)
+        VALUES (?, 'ungraded', ?)
+        """,
+        (assignment_id, now or _now()),
+    )
 
 
 def _grading_public(row: dict[str, Any]) -> dict[str, Any]:
@@ -473,8 +527,8 @@ def _assignment_summary(row: dict[str, Any]) -> dict[str, Any]:
             "class_name": row.get("student_class") or "",
             "student_no": row.get("student_no") or "",
         },
-        "assigned_date": row["assigned_date"],
-        "due_date": row.get("due_date"),
+        "assigned_date": _existing_date(row.get("assigned_date")),
+        "due_date": _existing_date(row.get("due_date")),
         "note": row.get("note") or "",
         "page_count": int(row.get("page_count") or 0),
         "error_count": int(row.get("error_count") or 0),
@@ -615,8 +669,8 @@ def get_assignment(assignment_id: int, *, db_path: Path | None = None) -> dict[s
             "class_name": row.get("student_class") or "",
             "student_no": row.get("student_no") or "",
         },
-        "assigned_date": row["assigned_date"],
-        "due_date": row.get("due_date"),
+        "assigned_date": _existing_date(row.get("assigned_date")),
+        "due_date": _existing_date(row.get("due_date")),
         "note": row.get("note") or "",
         "pages": pages,
         "grading": grading,
@@ -698,12 +752,12 @@ def update_assignment(
         assigned_date = (
             _date_text(payload.get("assigned_date"), "布置日期", required=True)
             if payload.get("assigned_date") is not None
-            else current["assigned_date"]
+            else _existing_date(current.get("assigned_date"))
         )
         due_date = (
             _date_text(payload.get("due_date"), "截止日期")
             if "due_date" in payload
-            else current.get("due_date")
+            else _existing_date(current.get("due_date"))
         )
         if assigned_date and due_date and due_date < assigned_date:
             raise InvalidInputError("截止日期不能早于布置日期")
@@ -811,6 +865,7 @@ def update_grading(
             graded_by = None
             graded_at = None
         now = _now()
+        _ensure_grading_row(connection, assignment_id, now=now)
         connection.execute(
             """
             UPDATE gradings SET grade = ?, score = ?, comment = ?, grading_status = ?,
@@ -831,6 +886,7 @@ def _touch_grading_in_progress(
     connection: sqlite3.Connection, assignment_id: int, *, actor_id: int
 ) -> None:
     now = _now()
+    _ensure_grading_row(connection, assignment_id, now=now)
     connection.execute(
         """
         UPDATE gradings SET grading_status = 'in_progress', updated_at = ?
@@ -848,6 +904,34 @@ def _validate_error_type(value: Any) -> str:
     if not isinstance(value, str) or value not in ERROR_TYPE_LABELS:
         raise InvalidInputError("错点类型不合法")
     return value
+
+
+def _recognition_line_numbers(connection: sqlite3.Connection, recognition_id: int) -> list[int]:
+    """读取识别记录转写结果中的行号集合；结果缺失或结构异常时返回空列表。"""
+    row = connection.execute(
+        "SELECT result_json FROM recognitions WHERE id = ?", (recognition_id,)
+    ).fetchone()
+    if row is None:
+        return []
+    raw = row["result_json"]
+    if not raw:
+        return []
+    try:
+        result = json.loads(raw)
+    except (TypeError, ValueError):
+        return []
+    lines = result.get("lines") if isinstance(result, dict) else None
+    if not isinstance(lines, list):
+        return []
+    numbers: set[int] = set()
+    for item in lines:
+        if not isinstance(item, dict):
+            continue
+        number = item.get("line")
+        if isinstance(number, bool) or not isinstance(number, int) or number < 1:
+            continue
+        numbers.add(number)
+    return sorted(numbers)
 
 
 def _validate_error_refs(
@@ -872,6 +956,23 @@ def _validate_error_refs(
     if line_no is not None:
         if isinstance(line_no, bool) or not isinstance(line_no, int) or line_no < 1:
             raise InvalidInputError("行号必须是正整数")
+        if rid is None:
+            raise InvalidInputError(
+                "填写行号时必须同时指定所属识别页",
+                hint="请选择识别页后再填写行号，或清空行号以记录整页问题",
+            )
+        line_numbers = _recognition_line_numbers(connection, rid)
+        if not line_numbers:
+            raise InvalidInputError(
+                f"识别页 #{rid} 没有可用的转写行号，无法校验第 {line_no} 行",
+                hint="请先完成识别并确认转写结果包含行信息，或不填写行号以记录整页问题",
+            )
+        if line_no not in line_numbers:
+            available = "、".join(str(number) for number in line_numbers)
+            raise InvalidInputError(
+                f"行号 {line_no} 超出识别页 #{rid} 的转写行号范围",
+                hint=f"该识别页的可用行号为 {available}，请选择其中一行或不填行号以记录整页问题",
+            )
         line = line_no
     return rid, line
 

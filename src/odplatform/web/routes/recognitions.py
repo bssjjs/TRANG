@@ -5,10 +5,10 @@ from __future__ import annotations
 import mimetypes
 from typing import Annotated, Any
 
-from fastapi import APIRouter, File, Form, Query, UploadFile
+from fastapi import APIRouter, File, Form, Query, Request, UploadFile
 from fastapi.responses import FileResponse
 
-from odplatform.web import recognition
+from odplatform.web import audit, recognition
 from odplatform.web.deps import ReadyUser
 from odplatform.web.errors import InvalidInputError
 from odplatform.web.recognition import MAX_UPLOAD_BYTES
@@ -42,6 +42,7 @@ def list_recognitions_endpoint(
 def create_recognition_endpoint(
     file: Annotated[UploadFile, File(description="盲文图片（JPG、PNG、BMP、WEBP，最大 20 MB）")],
     user: ReadyUser,
+    request: Request,
     title: Annotated[str | None, Form()] = None,
     student_id: Annotated[int | None, Form()] = None,
     threshold: Annotated[float | None, Form()] = None,
@@ -52,7 +53,7 @@ def create_recognition_endpoint(
     if not file.filename:
         raise InvalidInputError("请选择要上传的图片文件", hint="用 multipart 的 file 字段上传图片")
     image_bytes = file.file.read(MAX_UPLOAD_BYTES + 1)
-    return recognition.create_recognition(
+    created = recognition.create_recognition(
         image_bytes=image_bytes,
         filename=file.filename,
         created_by=int(user["id"]),
@@ -62,6 +63,15 @@ def create_recognition_endpoint(
         use_textbook=use_textbook,
         textbook_id=textbook_id,
     )
+    audit.log_event(
+        action="recognition.create",
+        user=user,
+        request=request,
+        target_type="recognition",
+        target_id=created.get("id"),
+        detail="上传盲文图片并执行识别",
+    )
+    return created
 
 
 @router.get("/{recognition_id}", summary="识别详情")
@@ -78,30 +88,50 @@ def update_recognition_endpoint(
     recognition_id: int,
     payload: RecognitionUpdate,
     user: ReadyUser,
+    request: Request,
 ) -> dict[str, Any]:
     """保存修改后的行文本、备注或“已校对”标记，并生成 reviewed 运行。"""
-    return recognition.update_recognition(
+    updated = recognition.update_recognition(
         recognition_id,
         payload.model_dump(exclude_unset=True),
         user_id=int(user["id"]),
     )
+    audit.log_event(
+        action="recognition.update",
+        user=user,
+        request=request,
+        target_type="recognition",
+        target_id=recognition_id,
+        detail=f"保存人工校对：{'、'.join(sorted(payload.model_fields_set)) or '无字段'}",
+    )
+    return updated
 
 
 @router.post("/{recognition_id}/rerun", status_code=201, summary="重新识别")
 def rerun_recognition_endpoint(
     recognition_id: int,
     user: ReadyUser,
+    request: Request,
     payload: RecognitionRerun | None = None,
 ) -> dict[str, Any]:
     """用同一张原图和新的阈值、教材设置重新识别，生成一条新记录。"""
     data = payload.model_dump(exclude_unset=True) if payload is not None else {}
-    return recognition.rerun_recognition(
+    created = recognition.rerun_recognition(
         recognition_id,
         user_id=int(user["id"]),
         threshold=data.get("threshold"),
         use_textbook=data.get("use_textbook"),
         textbook_id=data.get("textbook_id"),
     )
+    audit.log_event(
+        action="recognition.rerun",
+        user=user,
+        request=request,
+        target_type="recognition",
+        target_id=created.get("id"),
+        detail=f"基于识别记录 #{recognition_id} 重新识别",
+    )
+    return created
 
 
 @router.get("/{recognition_id}/media/{kind}", summary="读取识别图片")
