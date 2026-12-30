@@ -237,6 +237,54 @@ def assess_quality(
     )
 
 
+_FRAMING_BLUR_SIGMA = 6.0
+"""估计纸面背景时高斯模糊的尺度（像素）。"""
+_FRAMING_STRONG_DIFF = 10.0
+"""灰度与局部背景之差超过该值才视为“强细节”，对纸纹和轻微噪点不敏感。"""
+_FRAMING_EMPTY_RATIO = 0.005
+"""强细节像素占比低于该值视为画面几乎空白；实测正常盲文照片约 0.03–0.18。"""
+_FRAMING_CROPPED_EDGE_RATIO = 0.35
+"""四条边带内强细节密度都高于该值，才怀疑内容被裁切到页面内部。"""
+_FRAMING_CROPPED_OVERALL_RATIO = 0.20
+"""整体强细节占比同时高于该值，才怀疑是“裁到内容内部”；两条阈值同时满足才报。"""
+
+
+def assess_framing(gray: np.ndarray) -> list[str]:
+    """保守地识别“几乎空白”和“严重缺边”两类取景问题，返回问题说明。
+
+    只做高置信度判断：空白判据要求强局部细节占比极低；缺边判据要求强细节
+    同时紧贴四条边且整体密度很高。带深色桌面背景的实拍照片虽然边缘细节多，
+    但整体强细节占比低，不会被误判。通过时返回空列表。
+    """
+    if gray is None or gray.size == 0:
+        return []
+    image = gray if gray.ndim == 2 else cv2.cvtColor(gray, cv2.COLOR_BGR2GRAY)
+    height, width = image.shape[:2]
+    if min(height, width) < 8:
+        return []
+    background = cv2.GaussianBlur(image, (0, 0), _FRAMING_BLUR_SIGMA)
+    deviation = np.abs(image.astype(np.float32) - background.astype(np.float32))
+    strong = deviation > _FRAMING_STRONG_DIFF
+    overall = float(strong.mean())
+    issues: list[str] = []
+    if overall < _FRAMING_EMPTY_RATIO:
+        issues.append(f"画面几乎空白：未检测到足够的盲文点迹或印刷纹理（细节占比 {overall:.2%}）")
+        return issues
+    band = max(3, round(min(height, width) * 0.01))
+    edges = (
+        float(strong[:band, :].mean()),
+        float(strong[-band:, :].mean()),
+        float(strong[:, :band].mean()),
+        float(strong[:, -band:].mean()),
+    )
+    if min(edges) >= _FRAMING_CROPPED_EDGE_RATIO and overall >= _FRAMING_CROPPED_OVERALL_RATIO:
+        issues.append(
+            "画面疑似严重缺边：盲文或印刷内容紧贴并截断在四条边界，"
+            "请拍全整页并保留四周空白后重新上传"
+        )
+    return issues
+
+
 def enhance(
     gray: np.ndarray, *, polarity: str, params: PreprocessParams
 ) -> tuple[np.ndarray, np.ndarray, int]:
