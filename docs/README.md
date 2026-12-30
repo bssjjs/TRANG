@@ -9,7 +9,10 @@
 | [design/data.md](design/data.md) | DSBI、Angelina 数据事实与 YOLO 数据接入方案 |
 | [design/model-and-eval.md](design/model-and-eval.md) | 模型选优、归档/阈值/ONNX 与测试集只评估一次的设计口径 |
 | [design/braille.md](design/braille.md) | 阶段 3：盲文预处理、规则解码、中文候选、人工校对与导出设计及限制 |
+| [experiments/data-analysis.md](experiments/data-analysis.md) | DSBI/Angelina 数据分布、重复图与同图异标冲突、188 条 mask=0 格行核对与去重敏感性分析（2026-12-30） |
 | [experiments/external-web-diagnosis.md](experiments/external-web-diagnosis.md) | 85 张网络图片的盘点、20 张外部诊断集与小样本端到端诊断（探索性，不参与训练与正式测试） |
+| [experiments/clean-benchmark.md](experiments/clean-benchmark.md) | 自建 4 页干净合成盲文基准（有中文真值）的端到端 CER、盲符级诊断与完美检测上限（合成场景，不代表实拍准确率） |
+| [experiments/highres-val.md](experiments/highres-val.md) | DSBI 验证集上推理分辨率 1024/1280/1536 的扫描：提高推理分辨率未获支持（负结果） |
 | [progress.md](progress.md) | 阶段 0–7 的进度、验证记录与待办 |
 
 ## 阅读顺序

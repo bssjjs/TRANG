@@ -22,12 +22,12 @@
   - 第 2 行：竖向分隔线位置序列；
   - 第 3 行：横向分隔线位置序列；
   - 之后每行 8 个数：`行, 列, d1, d2, d3, d4, d5, d6`。行列从 1 开始，6 个 0/1 表示六个点位是否有凸点。行/列定位到网格单元后，按该格四角转成框。
-- 汇总：91,443 行格子记录（其中 188 个 mask=0 的空标注）；有效非零框 91,255 个。格子中位尺寸约 21×43 像素，每侧平均约 416 格。
+- 汇总：91,443 行格子记录（其中 188 个 mask=0 的空标注）；有效非零框 91,255 个。格子中位尺寸约 21×43 像素，每侧平均约 416 格。188 个零掩码行分布在 26 份非空标注、18 个页面中（train 158 条、val 0 条、test 30 条），与 8 份全空 txt 产生的 `no_objects` 不是同一批；其性质待人工复核，不能直接当作确认的空格或负样本，详见 [data-analysis.md](../experiments/data-analysis.md) 第 2.3 节。
 - 网格转框公式（已验证）：若竖线序列为 `v`、横线序列为 `h`（0 起始索引），格子 `(row, col)`（1 起始）对应
   - `x1 = v[2*col - 2]`, `x2 = v[2*col - 1]`
   - `y1 = h[3*row - 3]`, `y2 = h[3*row - 1]`
   - 即 `(v[2c-2], h[3r-3], v[2c-1], h[3r-1])`；91,443 个框全部在图像边界内。
-- 63 类来自 6 位点位模式：`mask = Σ bit_i`，类别 b01–b63；mask=0 的行不作为训练目标。
+- 63 类来自 6 位点位模式：`mask = Σ bit_i`，类别 b01–b63；mask=0 的行（原始标注中 188 条）不作为训练目标，读取时跳过并记入追溯字段。
 
 ### 2.2 划分与注意事项
 
@@ -52,7 +52,7 @@
 ## 4. 阶段 1 数据接入计划与状态
 
 1. 为 DSBI、Angelina 各写读取器，输出平台统一 `Sample`/`Box`（或中间表格），保留原始文件与样本身份；不写“某格式直接转某格式”的临时代码。
-2. DSBI：按 `+recto`/`+verso` 成对读取，网格→框、mask→类别 b01–b63；空标注页记录但不产框；丢弃 mask=0 行；保留官方 split 标记。
+2. DSBI：按 `+recto`/`+verso` 成对读取，网格→框、mask→类别 b01–b63；空标注页记录但不产框；丢弃 mask=0 行（共 188 条，见 2.1 节）；保留官方 split 标记。
 3. Angelina：CSV（主）/LabelMe JSON（交叉核对）读取；归一化坐标反算；按官方划分处理；`not_braille` 与 `uploaded` 单列。
 4. 输出 YOLO 数据集（images/labels + data.yaml + 类别表），并产出可追溯的清单（样本 ID、来源、划分、框数、类别分布）。
 5. 用脚本复核：图像数、标注文件数、总框数、每类数量、越界框、重复/冲突样本；把统计写入运行记录和 `docs/progress.md`。
@@ -73,7 +73,7 @@
 - 先把目录里所有图片交给统一扫描，再只保留文件名以 `+recto` / `+verso` 结尾的侧面图（228 张）；整页原图、`figures/` 与 `M+7-盲文.txt`、`M+9-盲文.txt` 不参与。
 - 侧面图与同名 `.txt` 配对；txt 前三行是倾斜角、竖线位置、横线位置，之后每行 8 个整数：行、列、六个点位。行/列从 1 起算，按 `x1=v[2c-2], x2=v[2c-1], y1=h[3r-3], y2=h[3r-1]` 生成框。
 - 六个点位顺序为点 1 到点 6：左列上/中/下是点 1/2/3，右列上/中/下是点 4/5/6；与 `data/core/braille.py` 的 `DOT_WEIGHTS=(1,2,4,8,16,32)` 一致。真实样本 `Massage/M+1+recto.jpg` 第 4 行第 9 列的点位 `1 1 0 1 1 0` 对应左上、右上、左中、右中四个凸点，类别为 `b27`（类别编号 26），框为 `(448, 291, 471, 337)`，与图像裁剪核对一致。
-- 六个点位全 0 的行跳过并计数；有 txt 但有效目标为 0（含只有表头的空标注）→ `no_objects`；缺少 txt 的侧面图按 `missing_label` 处理。没有侧面图、标注全部对不上、文件内容不合法（行数、数字、网格递增、行列越界、点位非 0/1 等）都会抛 `AnnotationError`，错误带文件与行号。
+- 六个点位全 0 的行跳过并计数（DSBI 原始标注共 188 条，见 2.1 节）；有 txt 但有效目标为 0（含只有表头的空标注）→ `no_objects`；缺少 txt 的侧面图按 `missing_label` 处理。没有侧面图、标注全部对不上、文件内容不合法（行数、数字、网格递增、行列越界、点位非 0/1 等）都会抛 `AnnotationError`，错误带文件与行号。
 - 每个样本的追溯信息写入 `data/processed/dsbi/provenance.jsonl`，字段：`id`、`book`（书/目录名）、`page`、`side`（recto/verso）、`image`、`annotation`、`annotation_state`、`skew_angle_deg`、`grid_rows`、`grid_cols`、`raw_cells`、`skipped_empty_masks`、`objects`。
 
 ### 5.3 Angelina 读取器（`readers/angelina.py`，注册名 `angelina`）
@@ -113,11 +113,11 @@ uv run odp data convert angelina --to yolo
 - 产物：`data/processed/<数据集>/split.json`（`manifest_sha256`、`assignments`、`counts`、`classes`、`notes`、`method`、`preset` 等）；`data/processed/<数据集>/yolo/` 下按 `images/{train,val,test}/` 与 `labels/{train,val,test}/` 镜像样本相对路径；`data.yaml` 中 `path` 为当前机器绝对路径、`train/val/test` 指向 `images/<split>`、`nc: 63`、`names: [b01…b63]`。换机器后重跑 `odp data split` 更新 `data.yaml` 的绝对路径。
 - 已知情况：DSBI 官方 test 既有与训练同书不同页的 4 本书（Massage、Math、Ordinary Printed Document、Shaver Yang Fengting），也有 3 本训练未见的书（Fundamentals of Massage、Ninth Grade Chinese Book 1/2）；这不是按整本书严格隔离，质检只给 `split.book_overlap` 警告。Angelina 的 b41 全数据集缺失、b12/b39/b57/b59 只在测试集出现，阶段 2 评估需按类别解读。
 
-## 7. D4 质检（2026-12-29）
+## 7. D4 质检（2026-12-29 首轮；2026-12-30 复检）
 
 - 命令：`uv run odp data check dsbi`、`uv run odp data check angelina`；只读检查，报告输出到 `runs/<数据集>/data/<运行编号>/report.md`（同目录有 `report.json`、`samples/` 叠加图和 `overlay_mosaic.jpg`）。有错误时退出码非 0、提示报告位置，不修改数据。
 - 检查范围：图像可读/尺寸/过小/EXIF；`data.yaml`、缺图缺标签与多余文件；标签格式、类别、越界、重复、与清单一致性；划分覆盖/重复/哈希/计数/类别表/页面泄漏；类别缺失、训练未见、类别不均衡、训练罕见类、小目标、未标注/无负样本统计。
-- 真实结果（均 0 个错误）：
+- 首轮真实结果（2026-12-29 历史记录：当时检查项还没有跨样本重复图与 YOLO 目录多余文件，两份数据均 0 个错误）：
 
 | 数据集 | 样本/框 | 状态（labeled/no_objects/unlabeled） | 警告 | 说明 | 运行记录 |
 | --- | --- | --- | ---: | ---: | --- |
@@ -128,3 +128,16 @@ uv run odp data convert angelina --to yolo
 - Angelina 警告：`split.group_overlap` ×2（books、handwritten）；`classes.missing`（b41）；`classes.unseen_in_train`（b12、b39、b57、b59）；`classes.imbalance`（b21 7472 / b57 2，3736 倍）；`classes.rare_train`（b16 2、b20 5、b56 4、b61 5）。说明：`label.small_targets` 3118 个（3.7%）。无坏图/越界/重复/不一致/页面泄漏。
 - 修复记录：首轮 `odp data check angelina` 报 184 个 `label.inconsistent`。排查为 `_boxes_match` 按框坐标排序后逐对比较，遇到相邻小框 x1 只差约 `1e-5` 像素时排序交换导致误配（贪心最近邻匹配全部在 `1e-5` 像素内对上）；改为类别分组后按“未匹配标签框最近邻”比较（容差 0.05 像素），复跑归零。
 - 阶段 1 收尾检查：全量 `uv run --no-sync pytest -q` 为 480 passed、3 skipped（Windows 软链接权限）；ruff 通过。测试不写真实工作区，真实产物在 `data/processed/` 与 `runs/`，均被 git 忽略。
+
+### 7.1 2026-12-30 复检：新增跨样本重复图与多余文件检查
+
+首轮“0 错误”的结论已被复检修正。2026-12-30 质检新增两项只读检查：① 跨样本按图像字节哈希比对，同图同标记警告、**同图异标记为 `label.conflict` 错误**；② YOLO 训练目录与源数据清单比对，列出 `yolo.extra_file` 多余文件。复跑命令、完整分布与对模型指标的影响分析见 [data-analysis.md](../experiments/data-analysis.md)。最新真实结果如下（原始数据与 `data/processed/` 均未修改，因此检查本身仍会报错）：
+
+| 数据集 | 复检运行 | 错误 | 警告 | 关键发现 |
+| --- | --- | ---: | ---: | --- |
+| DSBI | `runs/dsbi/data/20261230-145321-c012/` | 145 | 5 | `label.conflict` 90 组（涉及 180 张图；训练 11 组、验证 4 组、测试 75 组）：图片字节完全相同但对应的标注文件不同；`yolo.extra_file` 55 项 |
+| Angelina | `runs/angelina/data/20261230-145332-ae06/` | 236 | 6 | 均为 `yolo.extra_file` 236 项（源目录自带的 `.labeled.npy` 等附加文件被排除在样本清单外）；未发现跨样本重复图 |
+
+- DSBI 官方 228 张中只有 138 张唯一图片；官方测试集 176 张中只有 101 张唯一图片，跨划分重复组为 0。保留官方划分以便与教程/官方指标对照，同时在 data-analysis 中另报“去重 101 张”敏感性口径（生产模型与基线仍优于对方，但正式模型卡不替换为去重口径）。
+- 结论：不能再说“两份真实数据均 0 个错误”。DSBI 的问题来自官方原始数据本身的同图异标冲突（训练 11 组、验证 4 组、测试 75 组），在未获得可靠的统一标注口径前不擅自改写原始数据或训练/测试划分；论文与答辩中必须如实说明这一局限，不得把官方指标宣称为“无重复泛化性能”。
+- 另：DSBI 原始标注中还有 188 条六点位全 0 的格行（分布在 18 个唯一页面的 26 份侧面标注中，与 8 个空标注文件不是同一批），读取时跳过并记入 `provenance.jsonl` 的 `skipped_empty_masks`；其性质（空格/占位/漏标）未经人工确认，详见 [data-analysis.md](../experiments/data-analysis.md) 第 2.3 节。`mask=0` 的空格行、8 张 `no_objects` 空图与 90 组“同图异标”是三个不同的问题，勿混为一谈。

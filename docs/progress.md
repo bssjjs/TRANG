@@ -7,13 +7,13 @@
 | 阶段 | 状态 | 说明 |
 | --- | --- | --- |
 | 0 备份、清理、文档骨架、环境基线 | 已完成 | 迁移、备份、新文档、CUDA/依赖、YOLO 权重、Web 构建、基线测试与首提交均已完成 |
-| 1 数据接入、划分与质检 | 已完成 | D2 COCO、DSBI/Angelina 读取与 YOLO 转换、D3 划分、D4 质检均已完成；两份真实数据质检 0 错误 |
-| 2 YOLO 训练与对比 | 已完成 | YOLO11n 640 基线及分辨率/增强/学习率/轮数对照；YOLO26n 与 Angelina 辅助训练对照；MLflow 9 个 run（2.6–2.7）；生产模型 `braille-yolo` 归档与独立测试集评估一次（2.8：验证 mAP50 0.4922、测试 mAP50 0.4682 / mAP50-95 0.3405，阈值 0.15 下 F1 0.6206） |
+| 1 数据接入、划分与质检 | 已完成（2026-12-30 复检修正结论） | D2 COCO、DSBI/Angelina 读取与 YOLO 转换、D3 划分、D4 质检初版均已完成；**首轮“两份真实数据 0 错误”已被 2026-12-30 复检修正**：新增跨样本重复图与多余文件检查后，DSBI 报 145 错误（90 组同图异标 `label.conflict` 涉及 180 张图 + 55 项 `yolo.extra_file`）、Angelina 报 236 错误（均为 `yolo.extra_file`）；原始数据未改动，详见 6.5 与 [experiments/data-analysis.md](experiments/data-analysis.md) |
+| 2 YOLO 训练与对比 | 已完成 | YOLO11n 640 基线及分辨率/增强/学习率/轮数对照；YOLO26n 与 Angelina 辅助训练对照；MLflow 9 个 run（2.6–2.7）；生产模型 `braille-yolo` 归档并完成独立测试集 `eval run`（2.8：验证 mAP50 0.4922、测试 mAP50 0.4682 / mAP50-95 0.3405，阈值 0.15 下 F1 0.6206）。**2026-12-30 补做基线模型对照**：测试集对基线模型评估一次（`configs/models-baseline.yaml`）；`eval run` 单模型一次保护仍有效，但测试集至今已被生产模型与基线模型各评一次、共两次，不是“只被评估过一次” |
 | 3 D5–D8 平台链路 | 已完成 | 最小推理闭环（3.1 `odp infer run`）、预处理与质量校验（3.2）、现行盲文规则解码与中文候选（3.3）、推理去重后处理、端到端流水线、人工校对与 TXT/Word/标注图导出（3.4）；自动化测试全绿，真实端到端链路已跑通；转写文本质量仍受上游检测误检限制（如实记录，不宣称中文准确率）；Web 与教材库/作业批改等业务留在阶段 4/5 |
 | 4 后端/数据库/权限/中文 | 已完成 | FastAPI + SQLite 业务后端（`odp web serve`）、JWT/bcrypt 鉴权与管理员/教师 RBAC、学生/识别/校对/重识别/作业/批改错点/统计导出/教材库/模型阈值接口，教材词句接入转写加权；31 个 API 路径，阶段 4 代码与文档提交 `da6d519`（4.1–4.7）。阶段 5 收口在其上补齐教材来源、作业日期筛选、坐标联动与 63 条对照表 |
-| 5 响应式 Web 八项功能 | 已完成 | 在阶段 4 已实现的 Admin/Teacher 八项响应式页面基础上，2026-12-30 按审计清单 G1–G9 收口：识别详情行/可疑词/盲符框坐标联动与点读缩放；63 条对照表及数字串/标点/拉丁字母解码；教材来源字段与迁移；作业日期筛选；选项加载失败重试与 500 截断提示；作业添加识别页分页/关键词搜索；Modal/抽屉焦点陷阱与关闭归还、重拍/相册、键盘记录卡片；前后端阈值/分数口径统一与导出修复；前端 Vitest 与几何/表格/来源/格式测试补齐。Chromium 1440px 与 390px 移动端 25 项 E2E 全部通过；全量 `pytest 826 passed, 3 skipped`。详见第 5 节 |
-| 6 联调、测试与演示 | 进行中 | 阶段 5 自动化测试 `826 passed, 3 skipped`、ruff、Vue 类型检查/生产构建、Vitest 10 项与真实模型桌面/移动端 25 项 E2E 已验证；2026-12-30 另完成 85 张外部网络图盘点与 20 张探索性诊断（不参与训练/正式测试，见 [external-web-diagnosis.md](experiments/external-web-diagnosis.md)）；完整演示脚本与最终回归待收尾 |
-| 7 文档、验收与收尾 | 进行中 | 每个阶段同步更新 README、进度与设计文档；最终验收清单、阶段 6/7 收尾待用户指定后进行 |
+| 5 响应式 Web 八项功能 | 已完成 | 在阶段 4 已实现的 Admin/Teacher 八项响应式页面基础上，2026-12-30 按审计清单 G1–G9 收口：识别详情行/可疑词/盲符框坐标联动与点读缩放；63 条对照表及数字串/标点/拉丁字母解码；教材来源字段与迁移；作业日期筛选；选项加载失败重试与 500 截断提示；作业添加识别页分页/关键词搜索；Modal/抽屉焦点陷阱与关闭归还、重拍/相册、键盘记录卡片；前后端阈值/分数口径统一与导出修复；前端 Vitest 与几何/表格/来源/格式测试补齐。Chromium 1440px 与 390px 移动端 25 项 E2E 全部通过；收口时全量 `pytest 826 passed, 3 skipped`、Vitest 10 项。详见第 5 节 |
+| 6 联调、测试与演示 | 进行中（收尾补丁已完成开发与自动化验证，最终验收待用户确认） | 阶段 5 收口时 `pytest 826 passed, 3 skipped`、ruff、Vue 类型检查/生产构建、Vitest 10 项与真实模型桌面/移动端 25 项 E2E 已验证；2026-12-30 后新增：85 张外部网络图盘点与 20 张探索性诊断、审计补丁（数据质检重复图检查、上传空白/缺边预检、操作日志、日期筛选、学生保护、分数 half-up、安全与前端修复）、数据复检与两份新分析报告、高分辨率验证集负结果、合成干净基准 CER、隔离演示脚本 `scripts/demo.py`；最新全量 `pytest 873 passed, 3 skipped`、Vitest 12 个文件 67 项通过，详见 6.4–6.7 |
+| 7 文档、验收与收尾 | 进行中 | 每个阶段同步更新 README、进度与设计文档；2026-12-30 已修正 D4 复检口径、测试数字、测试集两次评估与 188 条 mask=0 格行等表述，补记审计补丁与最新实验；工作区改动尚未 git commit，最终验收清单与提交待用户确认 |
 
 ## 阶段 0：项目迁移、清理与基线（2026-12-28）
 
@@ -205,7 +205,7 @@ uv run odp data split angelina   → runs/angelina/data/20261229-113451-8411/
   - 标签：`label.missing`、`label.unexpected`（给 unlabeled 样本放了标签）、`label.malformed`（非 5 列/非有限数/负宽高）、`label.empty`（labeled 样本空标签）、`label.unknown_class`、`label.duplicate`、`label.out_of_bounds`、`label.inconsistent`（与清单框不一致）。
   - 划分：`split.coverage`（重复/漏样本）、`split.manifest_mismatch`（清单哈希变了）、`split.counts`、`split.classes`、`split.page_leak`（同一页跨集合，错误）、`split.book_overlap`（同书跨集合，警告）。
   - 类别与数据：`classes.missing`（全数据集没有的类）、`classes.unseen_in_train`、`classes.imbalance`（非零最多/最少 ≥10 倍）、`classes.rare_train`（训练集 0<框数<10）、`data.unlabeled`、`data.no_negatives`（信息项；无 no_objects 样本）、`label.small_targets`（短边 <16px，占比 >20% 警告，否则信息项）。
-- 真实数据结果（`odp data check`，均退出码 0、0 个错误）：
+- 首轮真实数据结果（2026-12-29 历史记录，当时检查项尚无跨样本重复图与多余文件；2026-12-30 复检已修正，权威结论见 6.5）：
 
 | 数据集 | 样本/框 | 已标注/无目标/未标注 | 错误 | 警告 | 说明 | 叠加图 | 运行记录 |
 | --- | --- | --- | ---: | ---: | ---: | ---: | --- |
@@ -324,7 +324,7 @@ uv run odp data split angelina   → runs/angelina/data/20261229-113451-8411/
 - 训练对比（`uv run odp model compare`）：成功运行 8 次（失败的 640 基线 `20261229-142521-8648` 不计入），排名规则 mAP50-95 → mAP50 → recall → precision，只用验证集；报告见 `models/dsbi/comparison.md`、`comparison.json`。前 5 名：aux 辅助训练（0.4922 / 0.3591 / R 0.9109）、8bca（0.4547 / 0.3346 / 0.8276）、YOLO26n 7de7（0.4216 / 0.3063 / 0.7258）、cee4（0.3864 / 0.2738 / 0.6833）、2f3a（0.3880 / 0.2693 / 0.6818）；每行带训练运行编号与 MLflow run_id。
 - 选优与归档（`uv run odp model build --config configs/models.yaml`）：门槛 `min_map50=0.45`、`min_map50_95=0.30`、`min_recall=0.70`；冠军 aux 通过。生产模型名 `braille-yolo`（别名 `production`、`latest`），归档目录 `models/dsbi/braille-yolo/`，来源训练运行 `20261229-171922-5823`，来源配置 `stage2-yolo11n-1024-b8-nomosaic-lr001-e300-aux-angelina`，模型卡记录来源 MLflow run `0a07c50c5ca242178fa36448745c6da3`。归档含 `model.pt`（5,620,122 字节）、`model.onnx`（10,947,059 字节，opset 17，静态输入 1×3×1024×1024，输出 1×67×21504）、`threshold.json`、`results.csv/png`、PR/F1 曲线、混淆矩阵、`model.json`、`README.md`；文件 SHA-256 记录在 `model.json` 与 README 校验表。
 - 阈值选择：在验证集按 F1（micro，类别感知匹配，IoU=0.5）扫描 0.01–0.90，选定 **0.15**（P=0.4787、R=0.9213、F1=0.6301、定位召回=0.9384）；0.2 的 F1=0.6285，0.25 的 F1=0.6230，因此取召回更高的 0.15。阈值只由验证集选择，不读测试集。
-- 独立测试集（只评估一次，`uv run odp eval run --part test --model production --config configs/models.yaml`）：运行 `runs/dsbi/eval/20261229-175850-64b5`，176 张图、71,220 个标注框、阈值 0.15 下 134,702 个预测；**mAP50=0.4682、mAP50-95=0.3405**；阈值化类别感知匹配 TP=63,893、FP=70,809、FN=7,327，**P=0.4743、R=0.8971、F1=0.6206、定位召回=0.9139**；评估耗时 89.65 s。结果已写回模型卡第 4 节、`model.json.test` 与 `models/dsbi/braille-yolo/test_report.{md,json}`；`runs/.../report.md` 另有逐类、分书、分域、点位、混淆矩阵与错误样例。
+- 独立测试集（本模型只评估一次，`uv run odp eval run --part test --model production --config configs/models.yaml`；2026-12-30 另对基线模型评估一次，见 6.5）：运行 `runs/dsbi/eval/20261229-175850-64b5`，176 张图、71,220 个标注框、阈值 0.15 下 134,702 个预测；**mAP50=0.4682、mAP50-95=0.3405**；阈值化类别感知匹配 TP=63,893、FP=70,809、FN=7,327，**P=0.4743、R=0.8971、F1=0.6206、定位召回=0.9139**；评估耗时 89.65 s。结果已写回模型卡第 4 节、`model.json.test` 与 `models/dsbi/braille-yolo/test_report.{md,json}`；`runs/.../report.md` 另有逐类、分书、分域、点位、混淆矩阵与错误样例。
 - 测试集按域：与训练同书不同页的 76 张（seen）P=0.4685、R=0.8803、F1=0.6116；训练未见的 3 本书 100 张（unseen）P=0.4795、R=0.9123、F1=0.6286；未见书未出现明显退化，但因书种/页面构成不同，不能据此宣称任意新照片泛化。63 类 AP50 全部大于 0.34：最高 b05=0.504、b49=0.501，最低 b18=0.347、b54=0.398、b02=0.413；逐点位存在召回最低是点 2（0.8953），最高是点 1（0.9475）；缺失点的误加率 0.26%–0.86%。整体 FP 70,809 远多于 FN 7,327，说明主要瓶颈是框/位置的重复或误检和少数类，而不是完全漏掉凸点。
 - 错误样例：报告中列出 15 个误识样例、15 个误检样例与 10 张最差图片（如 `Fundamentals of Massage/FM+17+verso.jpg`：605 GT / 1000 预测，定位召回 0.6264）；完整统计以 `report.json` 的 `confusion`、`errors` 与逐类表为准。
 - 单次评估保护：再次执行 `odp eval run --part test --model production` 被明确拒绝（提示模型已完成评估，测试集只评估一次），`runs/dsbi/eval/` 仍只有 1 个运行；模型、阈值与选型均未使用测试集。
@@ -595,3 +595,57 @@ cd apps/web && npm run build → vue-tsc --noEmit 与 vite build 通过
 - 完整分析、逐张检测表、自动文本对照、案例图与边界见 [experiments/external-web-diagnosis.md](experiments/external-web-diagnosis.md)；案例图见 [figures/fig_external_cases.jpg](experiments/external-web/figures/fig_external_cases.jpg)。
 - 建议：85 张不直接用于训练；20 张作论文“外部真实场景探索性诊断/失败案例”。若确要提升外部准确率，需按 YOLO 格式（63 类）人工标注盲符框，优先 263–270，再扩到 216/217/250/252/254/256/257；272/289/290 建议留作外部 holdout；带字幕的 218–247 必须先裁除字幕；273–288 不混入盲文检测训练。不能把伪标签直接当真值训练，也不应把这 3 页 CER 说成系统总体准确率。
 - 本次只新增/更新文档，未改代码、未重训、未重评正式 DSBI 测试集；运行产物与外部原图/裁剪图均被 git 忽略。
+
+## 阶段 6 收尾：审计补丁、数据复检与实验（2026-12-30）
+
+本节记录阶段 6 的收尾补丁。**除本节明确列出的新发现外，阶段 2–5 的生产模型、阈值与历史训练/评估运行均未修改，也没有重新训练模型。** 截至本节写入时，上述代码、测试、配置与文档改动仍在工作区中、尚未 git commit。
+
+### 6.4 审计修复与新增能力
+
+- **数据质检复检（`data.validate`）**：新增跨样本按图像字节哈希比对，同图同标签仅警告、同图异标签报 `label.conflict` 错误并列出冲突样本；新增 YOLO 目录多余文件检查 `yolo.extra_file`；新增 `tests/data/test_validate_duplicates.py`（7 个测试）。真实结果见 6.5。
+- **上传前构图预检（`braille.preprocess.assess_framing`）**：在推理前用启发式判断明显空白/纯色图与四边严重裁切，避免对空白图做无意义长耗时识别；深色纹理边框不会误报；`web.recognition` 已接入；新增 `tests/braille/test_framing.py`（6 个测试）与 Web 端空白上传拦截测试。预检只做明显无效图拦截，不替代人工核对，也不保证对真实拍照质量的自动识别准确率。
+- **操作留痕（`web.audit` + `GET /api/system/logs`）**：新增 `operation_logs` 表（按需懒建，不改数据库版本迁移），记录登录成功/失败、退出、改密、账号管理、学生增删改、教材增删改/收藏、识别上传/修改/重识别、作业增删改页、批改/错点、阈值调整等关键动作；只记操作者、动作、目标、摘要与来源 IP，不记录密码与口令内容；仅管理员可按动作前缀、操作者、条数/偏移分页查询，教师访问返回 403。设置页新增管理员“操作日志”面板。
+- **学生与作业校验**：学生列表支持 `created_from` / `created_to` 建档日期闭区间筛选（按服务器本地日期，非法日期或起止倒置返回 400）；删除学生时若存在作业或识别记录均拒绝删除并给出数量；作业布置/截止日期在写入与返回时规范为 `YYYY-MM-DD`，拒绝非法格式与不存在的日期；错点填写行号时必须指定所属识别页，且行号必须落在该识别转写结果实际行号内；批改读取不再隐式写数据库，仅在首次写入/开始批改时创建批改行；显示名去除首尾空白并拒绝纯空白。
+- **分数与阈值口径**：新增 `web.scores.format_score` / `mean_score`，使用十进制 `ROUND_HALF_UP`（`92.555→92.56`、`92.0→92`），作业导出与统计平均分同步；阈值合法范围在设置接口、识别请求与模型卡解析之间共享为有限数且 `0.0001 ≤ t ≤ 1`，错误提示一致。
+- **鉴权与账号修复**：登录成功/失败、退出与改密均纳入操作审计且不记录密码；账号显示名去除首尾空白并拒绝纯空白（`web.users._clean_display_name`，创建与更新共用）；既有改密校验原口令、使旧令牌失效并返回新令牌的机制保持不变；`tests/web` 复核 RBAC 与鉴权错误响应。
+- **前端修复与测试**：`router.ts` 路由守卫/登录态处理，`AuthImage.vue` 鉴权图片加载失败与重试，`PagePicker.vue` 检索与分页，`api.ts` 错误处理，`DashboardView`、`SettingsView`（含操作日志面板）、`AssignmentsView`、`AssignmentDetailView`、`StatisticsView`、`StudentsView`（建档日期筛选）、`TextbooksView` 等修复；新增/扩展 10 个前端测试文件，使 Vitest 从 2 个文件 10 项增至 12 个文件 67 项。
+- **新增/调整测试文件**：`tests/data/test_validate_duplicates.py`、`tests/braille/test_framing.py`、`tests/web/test_audit_trail.py`（6 个：登录成功失败留痕不含密码、教师不能读日志与管理员按操作者筛选、学生/教材/阈值留痕、识别与作业留痕、建档日期闭区间与校验、空白上传预检）、`tests/web/test_backend_audit_fixes.py`（6 个：学生删除保护、作业日期规范化校验、错点行号范围、阈值范围共享、批改读无副作用、显示名规范化）、`tests/web/test_score_rounding.py`（4 个：格式化、平均分、作业导出与统计导出口径）。
+
+### 6.5 数据复检：首轮“0 错误”结论的修正
+
+- 首轮 D4（2026-12-29）只检查了单样本内部一致性、划分覆盖、页面泄漏与类别统计，没有检查跨样本重复图，也没有把 YOLO 目录中的附加文件列为发现，因此当时两份真实数据均报 0 错误。**该结论不再成立。**
+- 2026-12-30 复检运行（只读，不改原始数据与划分）：
+  - DSBI：`runs/dsbi/data/20261230-145321-c012/`，**错误 145**、警告 5、说明 1。145 = `label.conflict` 90 组（涉及 180 张图；训练 11 组、验证 4 组、测试 75 组，图片字节完全相同但标注文件不同）+ `yolo.extra_file` 55 项（YOLO 目录中不属于样本清单的多余文件）。警告含 4 条 `split.book_overlap` 与 1 条 `classes.imbalance`。
+  - Angelina：`runs/angelina/data/20261230-145332-ae06/`，**错误 236**、警告 6、说明 1。236 项均为 `yolo.extra_file`（源目录自带的 `.labeled.npy` 等附加文件被排除在样本清单外）；未发现跨样本重复图。
+- 重复与统计范围：DSBI 228 张中只有 138 张唯一图片（train 29/val 8/test 101）；官方测试集 176 张中只有 101 张唯一，跨划分重复组为 0。完整分布、188 条 `mask=0` 全零格行（分布在 18 个唯一页面的 26 份侧面标注，train 14 页 158 条、test 4 页 30 条，与 8 张空标注图不是同一批）以及对模型指标的影响见 [experiments/data-analysis.md](experiments/data-analysis.md)。
+- 结论与处置：保留官方划分与生产模型卡口径，不擅自改写原始数据或重划测试集；论文与答辩必须披露官方测试集含同图异标、不能把指标宣称为“无重复泛化性能”。报告另提供去重后 101 张测试图的敏感性结果：该口径下生产模型（mAP50 0.4378 原始 → 去重口径 P/R/F1 = 0.5053/0.9580/0.6616）仍优于基线（0.4659/0.8236/0.5951），但该口径不替换正式模型卡。
+- 设计文档同步：[design/data.md](design/data.md) 第 7 节已区分“首轮历史结果”与“2026-12-30 复检结果”；[data-analysis.md](experiments/data-analysis.md) 同时报告 DSBI 与基线模型测试集结果（[configs/models-baseline.yaml](../configs/models-baseline.yaml) 为新增加的基线评估配置，仅用于对照，不改生产模型）。[design/model-and-eval.md](design/model-and-eval.md) 第 8 节记录测试集累计两次评估（生产模型 + 基线模型），并明确**正式 DSBI 测试集自第二次评估完成后冻结**，不再用于训练、调参、阈值选择、模型选型或任何进一步模型评估。
+
+### 6.6 新增实验（探索性，不参与训练/选优/调参）
+
+- **高分辨率验证集实验（负结果）**：[experiments/highres-val.md](experiments/highres-val.md)。仅用 DSBI 验证集 12 张 / 5,783 框，在推理阶段扫描 `imgsz=1024/1280/1536` 与 `conf=0.05–0.50`（不改模型、不触测试集）。最佳 F1：1024@0.15 = **0.6301**（locR 0.9384，TP 5328/FP 5801/FN 455，4.85 s）> 1280@0.20 = 0.6120 > 1536@0.20 = 0.3728（locR 0.4653；把 `max_det` 从 3000 提到 6000/10000 结果不变，排除截断原因，属于尺度漂移）。结论：生产保持 `imgsz=1024`、置信度 0.15、NMS IoU 0.70，不采用高分辨率。
+- **自建合成干净页面基准**：[experiments/clean-benchmark.md](experiments/clean-benchmark.md)。由 4 页受控合成中文盲文页（48 行、274 归一化汉字、860 个盲符），用生产配置预测并计算检测与端到端 CER：检测 931 框，IoU≥0.5 命中 756（P 81.2%、locR 87.9%、命中类别准确率 99.5%）；端到端 **CER 180.29%**（494/274，输出过长导致级联错误）；完美检测上限 CER 14.60%（现代文 2.50%–5.41%，古诗 25%–31.67%）；敏感性：`conf=0.30` CER 138.69%、`dedupeIoU=0.5` CER 162.04%。该基准为人工合成、不代表真实拍照准确率，只用于分解“检测误检放大 → 无纠错顺序解码”的误差来源；不参与训练、选优或调参。
+- 两项实验与数据复检报告均标为 2026-12-30 的文档/分析产物；数据与模型本身未改，正式 DSBI 测试集指标仍以第 2.8 节与模型卡为准。
+
+### 6.7 演示脚本与收尾验证
+
+- **隔离演示脚本**：新增 `scripts/demo.py`。脚本只通过公开 HTTP 接口操作，在系统临时目录新建隔离演示工作区（不触碰真实 `ODP_HOME` 与 `var/`），复制已构建的 `apps/web/dist`、归档生产模型（ONNX）与模型配置，使用真实 DSBI 图片，依次完成：管理员首次登录强制改密 → 创建教材与学生 → 上传识别 → 人工校对 → 独立重新识别 → 建作业/批改/错点 → 导出 TXT/Word/标注图 → 统计与统计导出 → 核对落盘产物，并生成 `demo-report.md`；支持 `--home`、`--port`、`--skip-rerun`、`--clean`。**实际运行结果（2026-12-30）**：首轮实测暴露一处脚本缺陷——隔离工作区没有 `apps/web/dist`，`GET /` 返回后端说明而非前端首页，24 项中 23 项通过、1 项失败；已改为初始化时校验 `apps/web/dist/index.html` 存在（缺失则提示先 `cd apps/web && npm run build`）并复制到隔离工作区。复跑 **24/24 项全部通过、退出码 0**（隔离工作区 `C:\Users\guojihuanjing\AppData\Local\Temp\odp-stage6-demo-20261230-181915`，报告 `demo-report.md`）：前端首页与 JS 资源由同一服务提供；真实识别 `M+5+recto.jpg`（质量对比度 29.035、清晰度 129.63、极性 light）得到 **24 行、479 个盲符框**，可疑行 11、可疑标记 34，原始第 1 行“成个僧啊31翁8497按昂刺伤、干日感激见”经人工校对改为“盲文识别与转写演示”；独立重新识别（阈值 0.25）24 行、462 框；作业批改优秀/92.5 分/1 个学生错点，统计 assignments=1、graded=1、average=92.5、errors=1 一致；导出 TXT 2232 字节、DOCX 38185 字节、标注图 ZIP 1097136 字节（含 `01_阶段六演示页_annotated.jpg`）与统计报告 1534 字节。演示报告与产物按设计留在系统临时目录，不随仓库提交；该结果验证的是本地隔离演示工作区，真实 `var/api/app.db` 未被演示写入。
+- **本轮自动化验证（2026-12-30）**：
+
+```text
+uv run --no-sync pytest -q            →  873 passed, 3 skipped（3 个为 Windows 软链接权限）
+cd apps/web && npm test -- --run      →  Vitest 12 个文件、67 项通过（1.83s）
+uv run --no-sync ruff format --check  →  format 检查通过（先 `ruff format` 重排 7 个文件、226 个未变）
+uv run --no-sync ruff check           →  All checks passed!
+cd apps/web && npm run build          →  vue-tsc --noEmit 与 vite build 成功（537ms；index.html 0.55kB、CSS 173.80kB、JS 426.09kB）
+uv run --no-sync python scripts/demo.py --port 8765 →  演示脚本 24/24 项通过，0 失败，退出码 0
+```
+
+- 测试数字说明：阶段 5 收口时 826 passed / 3 skipped、Vitest 10 项为历史记录；此后新增跨样本质检、构图预检、审计留痕、前端与分数/日期等测试，最新以 873 passed / 3 skipped、Vitest 67 passed 为准。真实模型桌面/移动端 25 项 E2E 仍是阶段 5 的记录，本轮未重新运行浏览器 E2E。
+
+### 6.8 边界与遗留
+
+1. **自动转写质量未解决，且原因更清楚**：上游检测在密集小目标上误检多，框级 mAP/recall 与“框位置重合但类别错”同时存在；即使完美检测，当前无纠错顺序解码在合成基准上的 CER 上限仍为 14.60%，古诗更高。系统定位仍是“检测 + 规则候选 + 必须人工校对”，不能宣称自动中文准确率；外部 3 页 CER 58.7% 仅为探索性诊断。
+2. **数据质量披露**：DSBI 官方训练/验证/测试均含同图异标冲突，官方测试指标偏高估且含重复页；论文中需与 data-analysis 的去重敏感性口径一并说明，不擅自重划。
+3. **工作区状态**：代码、测试、文档、新实验与脚本改动尚未 git commit；`var/api/app.db` 中仅保留业务数据且未纳入仓库；`models/`、`runs/` 等运行产物由 git 忽略但保留在工作区。
+4. **未做/待确认**：最终 git 提交与验收清单、论文/答辩材料、安装包、桌面前端/原生 App 等仍不在本轮范围内；`scripts/demo.py` 已在隔离临时工作区实测 24/24 通过（重新运行前需保证 `apps/web/dist` 已构建、生产模型归档与 `.venv` 可用）；高分辨率与合成基准都只是诊断实验，未用于重训、改阈值或替换正式测试集指标。

@@ -49,7 +49,7 @@
   3. 对阈值化预测与测试标注做类别感知匹配，计算整体/逐类 P/R/F1/TP/FP/FN、位置匹配召回、混淆矩阵、最差图片、漏检/误检/错类/重复框/定位偏差等错误分析；
   4. 写出 `report.json`、`report.md`、`predictions.jsonl` 与 `yolo_val/test/` 验证输出；更新 `run.summary`；
   5. 把测试记录回写到 `models/<dataset>/<模型名>/model.json` 与 `README.md` 的“测试集”章节，并更新文件校验和。
-- 只评估一次：模型卡写入 `test` 后，再次对同一归档模型执行 `eval run` 会报错并拒绝；若重新训练产生新模型，应重新执行 `model build` 生成新的归档后再评估，并在文档中说明。
+- 单模型只评估一次：模型卡写入 `test` 后，再次对同一归档模型执行 `eval run` 会报错并拒绝；若重新训练产生新模型，应重新执行 `model build` 生成新的归档后再评估，并在文档中说明。**测试集累计口径以文档记录为准**：截至 2026-12-30，正式 DSBI 测试集已被评估两次（生产模型 `braille-yolo` 一次、基线对照 `braille-yolo-baseline` 一次）；此后正式测试集冻结，不再用于训练、调参、阈值选择或进一步模型评估，确需再次使用必须经用户明确批准并记录新的次数与原因。
 - 测试集**不参与**训练、调参、阈值选择、模型选型；`train run` 也不读取测试集图片。
 
 ## 6. 已知限制
@@ -64,4 +64,10 @@
 - `odp model compare`：8 次成功训练参与排名（失败基线不计入），规则 mAP50-95 → mAP50 → recall → precision；冠军为 YOLO11n 1024 + Angelina train 辅助训练（`20261229-171922-5823`，val mAP50 0.4922 / mAP50-95 0.3591 / R 0.9109），其次为 YOLO11n 300 轮基线（0.4547 / 0.3346 / 0.8276），YOLO26n 对照为（0.4216 / 0.3063 / 0.7258）。完整表见 `models/dsbi/comparison.md` 与 [progress.md](../progress.md) 2.7 节。
 - 生产模型：`models/dsbi/braille-yolo/`（别名 `production` / `latest`），来源 MLflow run `0a07c50c5ca242178fa36448745c6da3`；归档含 `model.pt`、`model.onnx`（opset 17，输入 1×3×1024×1024，输出 1×67×21504）、`threshold.json`、模型卡与测试报告；模型目录被 `.gitignore` 忽略，随工作区保留。
 - 阈值：验证集 F1（micro、类别感知、IoU=0.5）最优为 **0.15**（P=0.4787 / R=0.9213 / F1=0.6301）。
-- 独立测试集（只执行一次）：运行 `runs/dsbi/eval/20261229-175850-64b5`，mAP50=0.4682、mAP50-95=0.3405；阈值 0.15 下 P=0.4743、R=0.8971、F1=0.6206、定位召回=0.9139；结果已回写模型卡、`model.json.test` 与 `test_report.{md,json}`。再次执行 `eval run` 被拒绝。完整分析见 [progress.md](../progress.md) 2.8 节与 `runs/dsbi/eval/20261229-175850-64b5/report.md`。
+- 独立测试集（生产模型 `braille-yolo` 只执行一次）：运行 `runs/dsbi/eval/20261229-175850-64b5`，mAP50=0.4682、mAP50-95=0.3405；阈值 0.15 下 P=0.4743、R=0.8971、F1=0.6206、定位召回=0.9139；结果已回写模型卡、`model.json.test` 与 `test_report.{md,json}`。再次对同一模型执行 `eval run` 被拒绝。完整分析见 [progress.md](../progress.md) 2.8 节与 `runs/dsbi/eval/20261229-175850-64b5/report.md`。
+
+## 8. 2026-12-30 补充：基线对照与测试集冻结
+
+- **基线模型对照**：新增 [configs/models-baseline.yaml](../../configs/models-baseline.yaml)，归档 `models/dsbi/braille-yolo-baseline/`（YOLO11n 300 轮基线，不含 Angelina 辅助训练）。为如实核对阶段 2 对比口径，在正式 DSBI 测试集上对该基线模型执行一次 `eval run`：mAP50=0.4378、mAP50-95=0.2958，阈值 0.15 下 P=0.4693、R=0.8336、F1=0.6005；完整结果与去重 101 张敏感性口径见 [data-analysis.md](../experiments/data-analysis.md)。
+- **累计使用次数**：正式 DSBI 测试集（176 张）至今已被评估 **两次**：① 2026-12-29 生产模型 `braille-yolo`（mAP50 0.4682、mAP50-95 0.3405、F1 0.6206）；② 2026-12-30 基线模型 `braille-yolo-baseline`（mAP50 0.4378、mAP50-95 0.2958、F1 0.6005）。不再表述为“测试集只评估过一次”；`eval run` 的“同一模型只评估一次”代码保护仍然有效。
+- **测试集冻结**：第二次评估完成后，正式 DSBI 测试集冻结——不再用于训练、调参、阈值选择、模型选型或任何进一步模型评估；后续工作只使用验证集与另行构建的合成基准，确需再次触碰正式测试集必须经用户明确批准并在文档中记录新的次数与原因。
