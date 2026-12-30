@@ -127,7 +127,7 @@ const realLikeModelCard = {
       localization_recall: 0.9,
     },
     predictions: 'runs/run-20260602-100000/test/predictions.json',
-    note: '测试集仅评估一次',
+    note: '测试集已冻结，不参与模型选择或阈值调参',
   },
 }
 

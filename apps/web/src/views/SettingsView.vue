@@ -310,7 +310,7 @@ const hasTestInfo = computed<boolean>(() => {
 
 const testNote = computed<string>(() => {
   const note = formatText(model.value?.test?.note, '')
-  return note || '测试集仅在最终阶段评估一次，不参与模型选择或阈值调参；Web 修改阈值不会自动重评测试集。'
+  return note || '测试集已冻结，不参与模型选择或阈值调参；Web 修改阈值不会自动重评测试集。'
 })
 
 const hasOnnxInfo = computed<boolean>(() => {
@@ -992,11 +992,11 @@ onMounted(() => {
               <h2 class="section-title">
                 独立测试集评估
                 <span class="badge" :class="hasTestInfo ? 'badge-gold' : 'badge-gray'">
-                  {{ hasTestInfo ? '仅评估一次 · 不参与调参' : '暂无评估记录' }}
+                  {{ hasTestInfo ? '已冻结 · 不参与调参' : '暂无评估记录' }}
                 </span>
               </h2>
               <p class="section-sub">
-                测试集仅在最终阶段评估一次，不参与模型选择或阈值调参；修改 Web 运行时阈值不会自动重评测试集。
+                测试集已冻结，不参与模型选择或阈值调参；修改 Web 运行时阈值不会自动重评测试集。正式测试集累计评估两次后已冻结，详见项目文档。
               </p>
             </div>
           </div>
@@ -1083,7 +1083,7 @@ onMounted(() => {
             <div>
               <strong>模型卡尚未记录独立测试集评估结果</strong>
               <p>
-                没有可展示的 test.metrics / test.overall 数据；Web 端不会自动触发重评，测试集仅在最终阶段评估一次且不参与调参。
+                没有可展示的 test.metrics / test.overall 数据；Web 端不会自动触发重评，测试集已冻结且不参与调参。
               </p>
             </div>
           </div>
