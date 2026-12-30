@@ -9,6 +9,7 @@
 | [design/data.md](design/data.md) | DSBI、Angelina 数据事实与 YOLO 数据接入方案 |
 | [design/model-and-eval.md](design/model-and-eval.md) | 模型选优、归档/阈值/ONNX 与测试集只评估一次的设计口径 |
 | [design/braille.md](design/braille.md) | 阶段 3：盲文预处理、规则解码、中文候选、人工校对与导出设计及限制 |
+| [experiments/external-web-diagnosis.md](experiments/external-web-diagnosis.md) | 85 张网络图片的盘点、20 张外部诊断集与小样本端到端诊断（探索性，不参与训练与正式测试） |
 | [progress.md](progress.md) | 阶段 0–7 的进度、验证记录与待办 |
 
 ## 阅读顺序
