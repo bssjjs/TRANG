@@ -1,0 +1,207 @@
+{
+  "criterion": "F1（micro，类别感知匹配，IoU=0.5）",
+  "iou": 0.5,
+  "selected": 0.15,
+  "selected_metrics": {
+    "precision": 0.478749,
+    "recall": 0.921321,
+    "f1": 0.630085,
+    "localization_recall": 0.93844,
+    "tp": 5328,
+    "fp": 5801,
+    "fn": 455
+  },
+  "fallback": false,
+  "candidates": [
+    {
+      "threshold": 0.01,
+      "tp": 5468,
+      "fp": 6532,
+      "fn": 315,
+      "precision": 0.455667,
+      "recall": 0.94553,
+      "f1": 0.614969,
+      "localization_recall": 0.969393
+    },
+    {
+      "threshold": 0.05,
+      "tp": 5467,
+      "fp": 6419,
+      "fn": 316,
+      "precision": 0.459953,
+      "recall": 0.945357,
+      "f1": 0.618824,
+      "localization_recall": 0.96922
+    },
+    {
+      "threshold": 0.1,
+      "tp": 5450,
+      "fp": 6238,
+      "fn": 333,
+      "precision": 0.46629,
+      "recall": 0.942417,
+      "f1": 0.623891,
+      "localization_recall": 0.965243
+    },
+    {
+      "threshold": 0.15,
+      "tp": 5328,
+      "fp": 5801,
+      "fn": 455,
+      "precision": 0.478749,
+      "recall": 0.921321,
+      "f1": 0.630085,
+      "localization_recall": 0.93844
+    },
+    {
+      "threshold": 0.2,
+      "tp": 5158,
+      "fp": 5473,
+      "fn": 625,
+      "precision": 0.485185,
+      "recall": 0.891925,
+      "f1": 0.628488,
+      "localization_recall": 0.905067
+    },
+    {
+      "threshold": 0.25,
+      "tp": 4931,
+      "fp": 5116,
+      "fn": 852,
+      "precision": 0.490793,
+      "recall": 0.852672,
+      "f1": 0.622994,
+      "localization_recall": 0.861318
+    },
+    {
+      "threshold": 0.3,
+      "tp": 4612,
+      "fp": 4730,
+      "fn": 1171,
+      "precision": 0.493684,
+      "recall": 0.79751,
+      "f1": 0.609851,
+      "localization_recall": 0.803562
+    },
+    {
+      "threshold": 0.35,
+      "tp": 4087,
+      "fp": 4174,
+      "fn": 1696,
+      "precision": 0.494734,
+      "recall": 0.706727,
+      "f1": 0.582028,
+      "localization_recall": 0.710358
+    },
+    {
+      "threshold": 0.4,
+      "tp": 3290,
+      "fp": 3308,
+      "fn": 2493,
+      "precision": 0.498636,
+      "recall": 0.568909,
+      "f1": 0.531459,
+      "localization_recall": 0.570465
+    },
+    {
+      "threshold": 0.45,
+      "tp": 1977,
+      "fp": 1988,
+      "fn": 3806,
+      "precision": 0.498613,
+      "recall": 0.341864,
+      "f1": 0.405622,
+      "localization_recall": 0.342037
+    },
+    {
+      "threshold": 0.5,
+      "tp": 752,
+      "fp": 755,
+      "fn": 5031,
+      "precision": 0.499005,
+      "recall": 0.130036,
+      "f1": 0.20631,
+      "localization_recall": 0.130036
+    },
+    {
+      "threshold": 0.55,
+      "tp": 210,
+      "fp": 217,
+      "fn": 5573,
+      "precision": 0.491803,
+      "recall": 0.036313,
+      "f1": 0.067633,
+      "localization_recall": 0.036313
+    },
+    {
+      "threshold": 0.6,
+      "tp": 63,
+      "fp": 64,
+      "fn": 5720,
+      "precision": 0.496063,
+      "recall": 0.010894,
+      "f1": 0.02132,
+      "localization_recall": 0.010894
+    },
+    {
+      "threshold": 0.65,
+      "tp": 23,
+      "fp": 22,
+      "fn": 5760,
+      "precision": 0.511111,
+      "recall": 0.003977,
+      "f1": 0.007893,
+      "localization_recall": 0.003977
+    },
+    {
+      "threshold": 0.7,
+      "tp": 7,
+      "fp": 6,
+      "fn": 5776,
+      "precision": 0.538462,
+      "recall": 0.00121,
+      "f1": 0.002415,
+      "localization_recall": 0.00121
+    },
+    {
+      "threshold": 0.75,
+      "tp": 2,
+      "fp": 2,
+      "fn": 5781,
+      "precision": 0.5,
+      "recall": 0.000346,
+      "f1": 0.000691,
+      "localization_recall": 0.000346
+    },
+    {
+      "threshold": 0.8,
+      "tp": 0,
+      "fp": 0,
+      "fn": 5783,
+      "precision": 0.0,
+      "recall": 0.0,
+      "f1": 0.0,
+      "localization_recall": 0.0
+    },
+    {
+      "threshold": 0.85,
+      "tp": 0,
+      "fp": 0,
+      "fn": 5783,
+      "precision": 0.0,
+      "recall": 0.0,
+      "f1": 0.0,
+      "localization_recall": 0.0
+    },
+    {
+      "threshold": 0.9,
+      "tp": 0,
+      "fp": 0,
+      "fn": 5783,
+      "precision": 0.0,
+      "recall": 0.0,
+      "f1": 0.0,
+      "localization_recall": 0.0
+    }
+  ]
+}

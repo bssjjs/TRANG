@@ -1,0 +1,547 @@
+{
+  "dataset": "dsbi",
+  "model": "braille-yolo",
+  "model_dir": "models/dsbi/braille-yolo",
+  "created_at": "2026-12-29T17:58:27+08:00",
+  "source_run": "20261229-171922-5823",
+  "source_config": "stage2-yolo11n-1024-b8-nomosaic-lr001-e300-aux-angelina",
+  "source_mlflow": {
+    "run_id": "0a07c50c5ca242178fa36448745c6da3",
+    "tracking_uri": "sqlite:///D:/TRANG/ODPlatform/mlflow.db",
+    "experiment": "braille-detection"
+  },
+  "num_classes": 63,
+  "classes": [
+    "b01",
+    "b02",
+    "b03",
+    "b04",
+    "b05",
+    "b06",
+    "b07",
+    "b08",
+    "b09",
+    "b10",
+    "b11",
+    "b12",
+    "b13",
+    "b14",
+    "b15",
+    "b16",
+    "b17",
+    "b18",
+    "b19",
+    "b20",
+    "b21",
+    "b22",
+    "b23",
+    "b24",
+    "b25",
+    "b26",
+    "b27",
+    "b28",
+    "b29",
+    "b30",
+    "b31",
+    "b32",
+    "b33",
+    "b34",
+    "b35",
+    "b36",
+    "b37",
+    "b38",
+    "b39",
+    "b40",
+    "b41",
+    "b42",
+    "b43",
+    "b44",
+    "b45",
+    "b46",
+    "b47",
+    "b48",
+    "b49",
+    "b50",
+    "b51",
+    "b52",
+    "b53",
+    "b54",
+    "b55",
+    "b56",
+    "b57",
+    "b58",
+    "b59",
+    "b60",
+    "b61",
+    "b62",
+    "b63"
+  ],
+  "train_config": {
+    "name": "stage2-yolo11n-1024-b8-nomosaic-lr001-e300-aux-angelina",
+    "dataset": "dsbi",
+    "model": "data/raw/pretrained/yolo11n.pt",
+    "imgsz": 1024,
+    "batch": 8,
+    "epochs": 300,
+    "patience": 60,
+    "workers": 4,
+    "cache": "disk",
+    "seed": 0,
+    "device": "0",
+    "max_det": 1000,
+    "optimizer": "AdamW",
+    "nbs": 8,
+    "lr0": 0.001,
+    "verbose": false,
+    "mlflow": true,
+    "extra_train": [
+      "angelina"
+    ],
+    "augment": {
+      "fliplr": 0.0,
+      "flipud": 0.0,
+      "auto_augment": null,
+      "mosaic": 0.0,
+      "close_mosaic": 0,
+      "scale": 0.2,
+      "translate": 0.05,
+      "degrees": 0.0,
+      "shear": 0.0,
+      "perspective": 0.0,
+      "hsv_h": 0.015,
+      "hsv_s": 0.7,
+      "hsv_v": 0.4,
+      "erasing": 0.0,
+      "mixup": 0.0,
+      "copy_paste": 0.0
+    }
+  },
+  "val": {
+    "metrics": {
+      "mAP50": 0.49219799758249766,
+      "mAP50_95": 0.3591209575849772,
+      "precision": 0.479818051276908,
+      "recall": 0.9109180892490296,
+      "fitness": 0.3591209575849772
+    },
+    "source": "runs/dsbi/train/20261229-171922-5823/metrics.json"
+  },
+  "selection": {
+    "rule": "按验证集指标从高到低选优：mAP50-95 → mAP50 → recall → precision；只使用验证集，不使用测试集挑模型",
+    "requested_source_run": null,
+    "chosen_run_id": "20261229-171922-5823",
+    "chosen_config_name": "stage2-yolo11n-1024-b8-nomosaic-lr001-e300-aux-angelina",
+    "gate_ok": true,
+    "gates": {
+      "min_map50": 0.45,
+      "min_map50_95": 0.3,
+      "min_recall": 0.7
+    },
+    "checks": [
+      {
+        "name": "min_map50",
+        "metric": "mAP50",
+        "value": 0.49219799758249766,
+        "minimum": 0.45,
+        "passed": true
+      },
+      {
+        "name": "min_map50_95",
+        "metric": "mAP50-95",
+        "value": 0.3591209575849772,
+        "minimum": 0.3,
+        "passed": true
+      },
+      {
+        "name": "min_recall",
+        "metric": "recall",
+        "value": 0.9109180892490296,
+        "minimum": 0.7,
+        "passed": true
+      }
+    ],
+    "ranked": [
+      {
+        "run_id": "20261229-171922-5823",
+        "mlflow_run_id": "0a07c50c5ca242178fa36448745c6da3",
+        "config_name": "stage2-yolo11n-1024-b8-nomosaic-lr001-e300-aux-angelina",
+        "mAP50": 0.49219799758249766,
+        "mAP50_95": 0.3591209575849772,
+        "precision": 0.479818051276908,
+        "recall": 0.9109180892490296,
+        "gate_ok": true
+      },
+      {
+        "run_id": "20261229-145440-8bca",
+        "mlflow_run_id": "827bb163769541d0810a5eca4e3f37eb",
+        "config_name": "stage2-yolo11n-1024-b8-nomosaic-lr001-e300",
+        "mAP50": 0.45466679205398786,
+        "mAP50_95": 0.3346210603126905,
+        "precision": 0.4631202411155817,
+        "recall": 0.8276308029297428,
+        "gate_ok": true
+      },
+      {
+        "run_id": "20261229-163921-7de7",
+        "mlflow_run_id": "38472cd9c6814f8bb3156da06627a25c",
+        "config_name": "stage2-yolo26n-1024-b8-nomosaic-lr001-e300",
+        "mAP50": 0.42156758378481224,
+        "mAP50_95": 0.30634280219637455,
+        "precision": 0.4562490949726707,
+        "recall": 0.7257617879925777,
+        "gate_ok": false
+      },
+      {
+        "run_id": "20261229-144742-cee4",
+        "mlflow_run_id": "47f1ee2b547f43d7b7834737f84a04ad",
+        "config_name": "stage2-yolo11n-1024-b8-nomosaic-lr001",
+        "mAP50": 0.386391789140883,
+        "mAP50_95": 0.2737815291816314,
+        "precision": 0.4317421917550349,
+        "recall": 0.6833091400431787,
+        "gate_ok": false
+      },
+      {
+        "run_id": "20261229-144117-2f3a",
+        "mlflow_run_id": "825d399c6e5a48bfbab734d6c58907f3",
+        "config_name": "stage2-yolo11n-960-b8-nomosaic-lr001",
+        "mAP50": 0.38801366588485375,
+        "mAP50_95": 0.26927428189380537,
+        "precision": 0.43875301748846707,
+        "recall": 0.6817807068658303,
+        "gate_ok": false
+      },
+      {
+        "run_id": "20261229-143549-d312",
+        "mlflow_run_id": "e7b11040de8b4a03971e8705e4ec9c25",
+        "config_name": "stage2-yolo11n-960-b8-nomosaic",
+        "mAP50": 0.163222779903503,
+        "mAP50_95": 0.10247764645685613,
+        "precision": 0.2715171455056733,
+        "recall": 0.3808602714913348,
+        "gate_ok": false
+      },
+      {
+        "run_id": "20261229-142958-b8e3",
+        "mlflow_run_id": "2290ca3307b343378e22de4b078898f8",
+        "config_name": "stage2-yolo11n-960-b8",
+        "mAP50": 0.10899164251724076,
+        "mAP50_95": 0.06490976520634908,
+        "precision": 0.1841440409053185,
+        "recall": 0.2920555289116985,
+        "gate_ok": false
+      },
+      {
+        "run_id": "20261229-142720-d75c",
+        "mlflow_run_id": "1fb6a393f2f34065a2ecfc5a3e64b9bd",
+        "config_name": "stage2-yolo11n-640-b16",
+        "mAP50": 4.687841438277859e-05,
+        "mAP50_95": 9.268407400105098e-06,
+        "precision": 0.00022203811685817985,
+        "recall": 0.0006758572332342825,
+        "gate_ok": false
+      }
+    ],
+    "skipped": [
+      {
+        "run_id": "20261229-142521-8648",
+        "reason": "缺少 metrics.json（可能仍在训练或已失败）"
+      }
+    ]
+  },
+  "threshold": {
+    "criterion": "F1（micro，类别感知匹配，IoU=0.5）",
+    "iou": 0.5,
+    "selected": 0.15,
+    "selected_metrics": {
+      "precision": 0.478749,
+      "recall": 0.921321,
+      "f1": 0.630085,
+      "localization_recall": 0.93844,
+      "tp": 5328,
+      "fp": 5801,
+      "fn": 455
+    },
+    "fallback": false,
+    "candidates": [
+      {
+        "threshold": 0.01,
+        "tp": 5468,
+        "fp": 6532,
+        "fn": 315,
+        "precision": 0.455667,
+        "recall": 0.94553,
+        "f1": 0.614969,
+        "localization_recall": 0.969393
+      },
+      {
+        "threshold": 0.05,
+        "tp": 5467,
+        "fp": 6419,
+        "fn": 316,
+        "precision": 0.459953,
+        "recall": 0.945357,
+        "f1": 0.618824,
+        "localization_recall": 0.96922
+      },
+      {
+        "threshold": 0.1,
+        "tp": 5450,
+        "fp": 6238,
+        "fn": 333,
+        "precision": 0.46629,
+        "recall": 0.942417,
+        "f1": 0.623891,
+        "localization_recall": 0.965243
+      },
+      {
+        "threshold": 0.15,
+        "tp": 5328,
+        "fp": 5801,
+        "fn": 455,
+        "precision": 0.478749,
+        "recall": 0.921321,
+        "f1": 0.630085,
+        "localization_recall": 0.93844
+      },
+      {
+        "threshold": 0.2,
+        "tp": 5158,
+        "fp": 5473,
+        "fn": 625,
+        "precision": 0.485185,
+        "recall": 0.891925,
+        "f1": 0.628488,
+        "localization_recall": 0.905067
+      },
+      {
+        "threshold": 0.25,
+        "tp": 4931,
+        "fp": 5116,
+        "fn": 852,
+        "precision": 0.490793,
+        "recall": 0.852672,
+        "f1": 0.622994,
+        "localization_recall": 0.861318
+      },
+      {
+        "threshold": 0.3,
+        "tp": 4612,
+        "fp": 4730,
+        "fn": 1171,
+        "precision": 0.493684,
+        "recall": 0.79751,
+        "f1": 0.609851,
+        "localization_recall": 0.803562
+      },
+      {
+        "threshold": 0.35,
+        "tp": 4087,
+        "fp": 4174,
+        "fn": 1696,
+        "precision": 0.494734,
+        "recall": 0.706727,
+        "f1": 0.582028,
+        "localization_recall": 0.710358
+      },
+      {
+        "threshold": 0.4,
+        "tp": 3290,
+        "fp": 3308,
+        "fn": 2493,
+        "precision": 0.498636,
+        "recall": 0.568909,
+        "f1": 0.531459,
+        "localization_recall": 0.570465
+      },
+      {
+        "threshold": 0.45,
+        "tp": 1977,
+        "fp": 1988,
+        "fn": 3806,
+        "precision": 0.498613,
+        "recall": 0.341864,
+        "f1": 0.405622,
+        "localization_recall": 0.342037
+      },
+      {
+        "threshold": 0.5,
+        "tp": 752,
+        "fp": 755,
+        "fn": 5031,
+        "precision": 0.499005,
+        "recall": 0.130036,
+        "f1": 0.20631,
+        "localization_recall": 0.130036
+      },
+      {
+        "threshold": 0.55,
+        "tp": 210,
+        "fp": 217,
+        "fn": 5573,
+        "precision": 0.491803,
+        "recall": 0.036313,
+        "f1": 0.067633,
+        "localization_recall": 0.036313
+      },
+      {
+        "threshold": 0.6,
+        "tp": 63,
+        "fp": 64,
+        "fn": 5720,
+        "precision": 0.496063,
+        "recall": 0.010894,
+        "f1": 0.02132,
+        "localization_recall": 0.010894
+      },
+      {
+        "threshold": 0.65,
+        "tp": 23,
+        "fp": 22,
+        "fn": 5760,
+        "precision": 0.511111,
+        "recall": 0.003977,
+        "f1": 0.007893,
+        "localization_recall": 0.003977
+      },
+      {
+        "threshold": 0.7,
+        "tp": 7,
+        "fp": 6,
+        "fn": 5776,
+        "precision": 0.538462,
+        "recall": 0.00121,
+        "f1": 0.002415,
+        "localization_recall": 0.00121
+      },
+      {
+        "threshold": 0.75,
+        "tp": 2,
+        "fp": 2,
+        "fn": 5781,
+        "precision": 0.5,
+        "recall": 0.000346,
+        "f1": 0.000691,
+        "localization_recall": 0.000346
+      },
+      {
+        "threshold": 0.8,
+        "tp": 0,
+        "fp": 0,
+        "fn": 5783,
+        "precision": 0.0,
+        "recall": 0.0,
+        "f1": 0.0,
+        "localization_recall": 0.0
+      },
+      {
+        "threshold": 0.85,
+        "tp": 0,
+        "fp": 0,
+        "fn": 5783,
+        "precision": 0.0,
+        "recall": 0.0,
+        "f1": 0.0,
+        "localization_recall": 0.0
+      },
+      {
+        "threshold": 0.9,
+        "tp": 0,
+        "fp": 0,
+        "fn": 5783,
+        "precision": 0.0,
+        "recall": 0.0,
+        "f1": 0.0,
+        "localization_recall": 0.0
+      }
+    ]
+  },
+  "onnx": {
+    "path": "model.onnx",
+    "bytes": 10947059,
+    "input": "images [1, 3, 1024, 1024]",
+    "output": "output0 [1, 67, 21504]",
+    "opset": 17
+  },
+  "test": {
+    "run_id": "20261229-175850-64b5",
+    "part": "test",
+    "evaluated_at": "2026-12-29T18:00:18+08:00",
+    "threshold": 0.15,
+    "iou_threshold": 0.5,
+    "nms_iou": 0.7,
+    "metrics": {
+      "mAP50": 0.4682378772248658,
+      "mAP50_95": 0.3404990288230461
+    },
+    "overall": {
+      "images": 176,
+      "gt": 71220,
+      "pred": 134702,
+      "tp": 63893,
+      "fp": 70809,
+      "fn": 7327,
+      "precision": 0.474329,
+      "recall": 0.897122,
+      "f1": 0.620555,
+      "localization_recall": 0.913887
+    },
+    "predictions": "predictions.jsonl",
+    "report_md": "test_report.md",
+    "report_json": "test_report.json"
+  },
+  "aliases": {
+    "production": "braille-yolo",
+    "latest": "braille-yolo"
+  },
+  "files": {
+    "BoxF1_curve.png": {
+      "sha256": "d8028ff4c1904fa564bddbd722991d193fb9735c529adab1ed32b76c1745fbd5",
+      "bytes": 232385
+    },
+    "BoxPR_curve.png": {
+      "sha256": "1918152c20a7a21c2d126a472aa34635cac10a0c48a09199b1cb204d09ff72a8",
+      "bytes": 137318
+    },
+    "confusion_matrix.png": {
+      "sha256": "a55c2e47653c6593bd58da3eb998f3e698f8f3bdea3e43c3bc00e2ca67728db8",
+      "bytes": 228443
+    },
+    "confusion_matrix_normalized.png": {
+      "sha256": "d878e0244ea498b62568d4bc1f36673b3bf984eb4ca31aceb9d813f2e17fec64",
+      "bytes": 231782
+    },
+    "model.onnx": {
+      "sha256": "03c9ad31d062c584cfa16a9648211c1bddfa22d48c0c6b89437cacc89fc5ca6a",
+      "bytes": 10947059
+    },
+    "model.pt": {
+      "sha256": "4d9c2515aef0552f2dc24e101c560a29e168f6ee6815407bec42ad1c8d4fdac6",
+      "bytes": 5620122
+    },
+    "README.md": {
+      "sha256": "86b7c236d68bfb329dd46328c8401b702f6f1a95a29c98d351d7ed9545c3973a",
+      "bytes": 9344
+    },
+    "results.csv": {
+      "sha256": "384fb9747c556b0396d60e18fab101c1e78346fb9a5576ff0ca9fec284df9bf2",
+      "bytes": 36421
+    },
+    "results.png": {
+      "sha256": "1a7a9a07c05e7576ea94357977d88dc15b9faf986c3ccb53f0f95dd8eb32071e",
+      "bytes": 248038
+    },
+    "test_report.json": {
+      "sha256": "71c998152deb38df76a79790b9f6e45e7f8d8a51490de14425252a84c43d6ba0",
+      "bytes": 89375
+    },
+    "test_report.md": {
+      "sha256": "7dee325f45ca84ce8c784028ba465cc9fd96a63864022f7282635b1112528abf",
+      "bytes": 12961
+    },
+    "threshold.json": {
+      "sha256": "0c6047f88afefb03d003170d385a6f7b97cc77a8dbe2a4b05346e01e0f7d0763",
+      "bytes": 4127
+    }
+  }
+}

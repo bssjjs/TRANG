@@ -29,9 +29,20 @@ Thumbs.db
 /runs/
 /.odp/
 # 原始数据与处理结果。必须以 / 开头：写成 data/ 会连源码里的 src/odplatform/data/ 一起忽略。
-/data/raw/
+# 完整数据不提交；只保留 scripts/demo.py 默认使用的一张 0.99MB 演示样例图。
+/data/raw/*
+!/data/raw/dsbi/
+/data/raw/dsbi/*
+!/data/raw/dsbi/Massage/
+/data/raw/dsbi/Massage/*
+!/data/raw/dsbi/Massage/M+5+recto.jpg
 /data/processed/
-/models/
+# 模型归档默认不提交；仅生产模型目录随仓库提供，保证克隆后可启动系统识别演示。
+# 基线模型、对比报告及其余训练产物仍保留在本地。
+/models/*
+!/models/dsbi/
+/models/dsbi/*
+!/models/dsbi/braille-yolo/
 /var/
 
 # MLflow 本地实验追踪（mlflow.db 为 SQLite 后端库，mlruns/mlartifacts 为产物目录）
