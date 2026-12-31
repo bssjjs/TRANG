@@ -1,15 +1,17 @@
-"""Web API 测试的公共夹具：隔离工作区、登录辅助与模拟识别流水线。"""
+"""BRAP Web API 测试公共夹具：隔离工作区、登录辅助与模拟识别流水线。"""
 
 from __future__ import annotations
 
+import copy
 from collections.abc import Iterator
 from pathlib import Path
 from typing import Any
 
+import cv2
+import numpy as np
 import pytest
 from fastapi.testclient import TestClient
 
-from odplatform.common.fileio import atomic_write_text, write_json
 from odplatform.web import db, recognition
 from odplatform.web.app import create_app
 
@@ -19,34 +21,151 @@ TEACHER_PASSWORD = "Teacher@12345"
 TEACHER_NEW_PASSWORD = "Teacher@123456"
 
 
-def _prepare_model_files(workspace: Path) -> None:
-    """在临时工作区写入最小模型配置与模型卡，满足识别阈值解析。"""
-    configs = workspace / "configs"
-    configs.mkdir(parents=True, exist_ok=True)
-    atomic_write_text(
-        configs / "models.yaml",
-        "dataset: dsbi\n"
-        "model: braille-yolo\n"
-        "source_run: null\n"
-        "ensure_ok: true\n"
-        "aliases:\n"
-        "  production: braille-yolo\n",
-    )
-    model_dir = workspace / "models" / "dsbi" / "braille-yolo"
-    write_json(
-        model_dir / "model.json",
-        {
-            "dataset": "dsbi",
-            "model": "braille-yolo",
-            "num_classes": 63,
-            "classes": [f"b{index:02d}" for index in range(1, 64)],
-            "created_at": "2026-12-29T00:00:00+00:00",
-            "threshold": {"selected": 0.15, "criterion": "f1", "iou": 0.5},
-            "val": {"metrics": {"map50": 0.49, "map50_95": 0.36, "recall": 0.92}},
-            "test": {"map50": 0.47, "map50_95": 0.34},
-            "onnx": {"path": "model.onnx", "opset": 17},
+def sample_result() -> dict[str, Any]:
+    """新凸点流程的模拟识别结果：含两个音节候选、一个数字与一个疑似漏点格。"""
+    return {
+        "quality": {
+            "ok": False,
+            "issues": ["图片轻微模糊，建议重新拍摄"],
+            "framing_issues": [],
+            "skew_angle_deg": 1.2,
+            "deskew_applied_deg": 1.2,
+            "width": 640,
+            "height": 480,
         },
+        "preprocess": {
+            "width": 640,
+            "height": 480,
+            "skew_angle_deg": 1.2,
+            "deskew_applied": True,
+        },
+        "detection": {
+            "candidate_count": 6,
+            "detected_count": 5,
+            "confidence_threshold": 0.25,
+            "candidate_confidence": 0.03,
+            "iou_threshold": 0.3,
+            "max_detections": 2000,
+            "row_pitch_hint": 0.0,
+            "col_pitch_hint": 0.0,
+            "engine": "fake",
+        },
+        "lines": [
+            {
+                "line": 1,
+                "text": "ba女123",
+                "dot_count": 5,
+                "cell_count": 2,
+                "suspected_missing_slots": [4],
+                "cells": [],
+                "tokens": [],
+            }
+        ],
+        "cells": [
+            {
+                "id": 0,
+                "line": 1,
+                "position": 1,
+                "cell_box": [100, 100, 160, 160],
+                "status": "ok",
+                "suspected_missing_slots": [],
+                "slots": [],
+            },
+            {
+                "id": 1,
+                "line": 1,
+                "position": 2,
+                "cell_box": [170, 100, 230, 160],
+                "status": "suspect_missing",
+                "suspected_missing_slots": [4],
+                "slots": [],
+            },
+        ],
+        "tokens": [
+            {
+                "index": 0,
+                "kind": "syllable",
+                "line": 1,
+                "cells": [0],
+                "labels": ["b01"],
+                "pinyin": "ba",
+                "tone": 1,
+                "text": "ba",
+                "suspicious": False,
+                "reasons": [],
+                "candidates": [{"char": "八"}, {"char": "把"}, {"char": "爸"}],
+                "selected_char": "",
+            },
+            {
+                "index": 1,
+                "kind": "syllable",
+                "line": 1,
+                "cells": [1],
+                "labels": ["b02"],
+                "pinyin": "nv",
+                "tone": 3,
+                "text": "nv",
+                "suspicious": True,
+                "reasons": ["疑似漏点"],
+                "candidates": [{"char": "女"}],
+                "selected_char": "",
+            },
+            {
+                "index": 2,
+                "kind": "number",
+                "line": 1,
+                "cells": [2],
+                "labels": ["b03"],
+                "pinyin": "",
+                "text": "123",
+                "suspicious": False,
+                "reasons": [],
+                "candidates": [],
+                "selected_char": "",
+            },
+        ],
+        "outliers": [],
+        "stats": {
+            "dot_count": 5,
+            "cell_count": 2,
+            "line_count": 1,
+            "suspected_missing_slots": 1,
+            "suspected_missing_count": 1,
+            "outliers": 0,
+            "warning_count": 1,
+        },
+        "pinyin": "ba nv",
+        "text": "ba nv 123",
+    }
+
+
+def make_png(width: int = 640, height: int = 480) -> bytes:
+    """生成一张可用于上传的最小合法 PNG 图片字节。"""
+    image = np.full((height, width, 3), 245, dtype=np.uint8)
+    cv2.rectangle(image, (100, 100), (160, 160), (20, 20, 20), 2)
+    ok, buffer = cv2.imencode(".png", image)
+    assert ok
+    return buffer.tobytes()
+
+
+def _prepare_model_files(workspace: Path) -> None:
+    """在临时工作区写入最小凸点模型卡（不创建权重，测试可自行决定是否可用）。"""
+    model_dir = workspace / "models" / "dsbi_dots" / "braille-dots"
+    model_dir.mkdir(parents=True, exist_ok=True)
+    (model_dir / "model.json").write_text(
+        '{"input_size": 1024, "notes": "测试模型卡", "metrics": {"threshold": {"conf_threshold": 0.25}}}',
+        encoding="utf-8",
     )
+    demo_dir = workspace / "models" / "dsbi_dots" / "demo"
+    demo_dir.mkdir(parents=True, exist_ok=True)
+    (demo_dir / "01-demo.png").write_bytes(make_png(120, 90))
+    (demo_dir / "02-demo.png").write_bytes(make_png(120, 90))
+
+
+class FakeDetector:
+    """只用于替换模型检测器的假对象。"""
+
+    engine_name = "fake"
 
 
 @pytest.fixture
@@ -114,109 +233,44 @@ def create_ready_teacher(
 
 
 @pytest.fixture
-def fake_pipeline(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> dict[str, Any]:
-    """替换质量预检与识别流水线，返回原图与产物模拟所需的上下文。"""
-    assets = tmp_path / "fake-assets"
-    assets.mkdir()
-    for name in ("annotated.jpg", "enhanced.jpg", "binary.jpg"):
-        (assets / name).write_bytes(f"fake-{name}".encode())
-    detections: list[dict[str, Any]] = []
-    for cell_index in range(12):
-        line_no = 1 if cell_index < 5 else 2
-        position = cell_index if line_no == 1 else cell_index - 5
-        x1 = 10 + position * 30
-        y1 = 20 if line_no == 1 else 80
-        detections.append(
-            {
-                "order": cell_index + 1,
-                "line": line_no,
-                "position_in_line": position + 1,
-                "class_id": cell_index,
-                "label": f"b{cell_index + 1:02d}",
-                "confidence": 0.9,
-                "box": [x1, y1, x1 + 20, y1 + 30],
-            }
-        )
-
-    def _tokens(line_no: int, text: str, first_cell: int, suspicious_at: int | None = None):
-        items: list[dict[str, Any]] = []
-        for offset, char in enumerate(text):
-            cell = first_cell + offset
-            suspicious = offset == suspicious_at
-            item: dict[str, Any] = {
-                "kind": "syllable",
-                "line": line_no,
-                "cells": [cell],
-                "labels": [detections[cell]["label"]],
-                "text": char,
-                "suspicious": suspicious,
-                "reasons": ["多候选"] if suspicious else [],
-            }
-            if suspicious:
-                item["pinyin"] = "niao"
-            items.append(item)
-        return items
-
-    image_record = {
-        "id": "page-1",
-        "width": 640,
-        "height": 480,
-        "lines": [
-            {
-                "line": 1,
-                "text": "我爱这土地",
-                "unknown_cells": 0,
-                "suspicious_tokens": 0,
-                "tokens": _tokens(1, "我爱这土地", 0),
-            },
-            {
-                "line": 2,
-                "text": "假如我是一只鸟",
-                "unknown_cells": 0,
-                "suspicious_tokens": 1,
-                "tokens": _tokens(2, "假如我是一只鸟", 5, suspicious_at=6),
-            },
-        ],
-    }
+def fake_pipeline(monkeypatch: pytest.MonkeyPatch) -> dict[str, Any]:
+    """替换模型加载、识别流水线与标注图绘制，返回调用记录与模拟结果。"""
+    result = sample_result()
     calls: list[dict[str, Any]] = []
 
-    def fake_preflight(image_bytes: bytes, suffix: str) -> dict[str, Any]:
-        del image_bytes, suffix
-        return {"ok": True, "issues": [], "width": 640, "height": 480}
-
-    def fake_execute(
-        image_path: Path,
+    def fake_recognize(
+        image_bgr: np.ndarray,
+        detector: Any,
         *,
-        threshold: float,
-        preferred_phrases: list[str],
+        conf_threshold: float = 0.25,
+        iou_threshold: float = 0.3,
+        max_detections: int = 2000,
+        row_pitch: float | None = None,
+        col_pitch: float | None = None,
+        **kwargs: Any,
     ) -> dict[str, Any]:
+        del kwargs
         calls.append(
             {
-                "image_path": image_path,
-                "threshold": threshold,
-                "preferred_phrases": list(preferred_phrases),
+                "shape": tuple(image_bgr.shape),
+                "detector": detector,
+                "conf_threshold": conf_threshold,
+                "iou_threshold": iou_threshold,
+                "max_detections": max_detections,
+                "row_pitch": row_pitch,
+                "col_pitch": col_pitch,
             }
         )
-        return {
-            "preprocess_ref": "dsbi/preprocess/mock",
-            "infer_ref": "dsbi/infer/mock",
-            "transcribe_ref": "dsbi/transcribe/mock",
-            "proofread_ref": "dsbi/proofread/mock",
-            "image_record": image_record,
-            "detections": detections,
-            "annotated_src": assets / "annotated.jpg",
-            "enhanced_src": assets / "enhanced.jpg",
-            "binary_src": assets / "binary.jpg",
-        }
+        return copy.deepcopy(result)
 
-    monkeypatch.setattr(recognition, "_preflight_quality", fake_preflight)
-    monkeypatch.setattr(recognition, "_execute_pipeline", fake_execute)
-    return {
-        "calls": calls,
-        "assets": assets,
-        "image_record": image_record,
-        "detections": detections,
-    }
+    def fake_render(image_bgr: np.ndarray, result: dict[str, Any]) -> np.ndarray:
+        del result
+        return image_bgr.copy()
+
+    monkeypatch.setattr(recognition.dot_runtime, "get_detector", lambda: FakeDetector())
+    monkeypatch.setattr(recognition, "recognize_image", fake_recognize)
+    monkeypatch.setattr(recognition, "render_annotation", fake_render)
+    return {"calls": calls, "result": result}
 
 
 @pytest.fixture

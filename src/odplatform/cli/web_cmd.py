@@ -5,7 +5,7 @@ from __future__ import annotations
 import click
 
 
-@click.group(help="Web 后端服务：初始化账号、教材与数据库，并启动 HTTP API。")
+@click.group(help="Web 后端服务：初始化账号、模型与数据库，并启动 HTTP API。")
 def web_group() -> None:
     """Web 相关子命令。"""
 
@@ -20,10 +20,10 @@ def web_group() -> None:
     help="监听端口。",
 )
 def serve_cmd(host: str, port: int) -> None:
-    """初始化 Web 数据库并启动后端，默认只监听本机。"""
+    """初始化 Web 数据库、生成首次示例记录并启动后端，默认只监听本机。"""
     import uvicorn
 
-    from odplatform.web import db, model_info
+    from odplatform.web import db, model_info, recognition
     from odplatform.web.app import create_app
 
     init = db.initialize_database()
@@ -34,11 +34,20 @@ def serve_cmd(host: str, port: int) -> None:
         click.echo(f"  初始密码：{init.admin_password}")
     else:
         click.echo("默认管理员已存在，未重置密码。")
+    example_created = 0
+    try:
+        example_created = recognition.ensure_examples()
+    except Exception as exc:  # 示例失败不影响服务启动
+        click.echo(f"提示：首次示例记录生成失败（{exc}），不影响上传识别。")
+    if example_created:
+        click.echo(f"已生成 {example_created} 条示例识别记录（内置演示盲文图）。")
     try:
         info = model_info.model_info()
         model_dir = info.get("model_dir") or "未知"
-        threshold = (info.get("threshold") or {}).get("effective")
-        click.echo(f"生产模型：{model_dir}；当前置信度阈值：{threshold}")
+        settings = info.get("settings") or {}
+        threshold = settings.get("conf_threshold")
+        state = "已就绪" if info.get("model_ready") else "未就绪"
+        click.echo(f"生产模型：{model_dir}（{state}）；当前凸点置信度阈值：{threshold}")
     except Exception as exc:  # 服务仍可启动，界面会在模型接口返回 503
         click.echo(f"提示：模型尚未就绪（{exc}），上传识别接口会返回服务不可用。")
     click.echo(f"接口文档：http://{host}:{port}/docs")

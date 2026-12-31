@@ -1,0 +1,35 @@
+# 新选题最终生产模型：单类凸点 YOLO11s，1280 输入、300 轮、AdamW。
+# 与 models/dsbi_dots/braille-dots/model.json 的 training.config 对应。
+name: dots-yolo11s-1280-e300
+dataset: dsbi_dots
+model: data/raw/pretrained/yolo11s.pt
+imgsz: 1280
+batch: 4
+epochs: 300
+patience: 60
+nbs: 8
+lr0: 0.001
+workers: 4
+cache: disk
+seed: 0
+device: "0"
+max_det: 2000
+optimizer: AdamW
+verbose: false
+augment:
+  fliplr: 0.0
+  flipud: 0.0
+  auto_augment: null
+  mosaic: 0.0
+  close_mosaic: 0
+  scale: 0.15
+  translate: 0.03
+  degrees: 0.0
+  shear: 0.0
+  perspective: 0.0
+  hsv_h: 0.015
+  hsv_s: 0.7
+  hsv_v: 0.4
+  erasing: 0.0
+  mixup: 0.0
+  copy_paste: 0.0

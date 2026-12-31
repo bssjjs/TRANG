@@ -3,7 +3,8 @@ import { api, getToken, setToken } from './api'
 import type { User } from './types'
 
 interface AuthPayload {
-  access_token: string
+  access_token?: string
+  token?: string
   token_type?: string
   expires_in?: number
   user: User
@@ -41,7 +42,7 @@ export async function login(username: string, password: string): Promise<User> {
     { username, password },
     { auth: false, skipAuthExpired: true },
   )
-  setToken(payload.access_token)
+  setToken(payload.access_token || payload.token || '')
   auth.user = payload.user
   auth.loginNotice = ''
   return payload.user
@@ -52,7 +53,7 @@ export async function changePassword(oldPassword: string, newPassword: string): 
     old_password: oldPassword,
     new_password: newPassword,
   })
-  setToken(payload.access_token)
+  setToken(payload.access_token || payload.token || '')
   auth.user = payload.user
   return payload.user
 }

@@ -332,7 +332,7 @@ async function submitEdit(): Promise<void> {
     await api.patch<{ user: User }>(`/users/${target.id}`, payload)
     editOpen.value = false
     if (self) {
-      // 显示名会出现在侧栏、批改人与操作记录中，刷新当前登录信息让界面同步更新
+// 显示名会出现在侧栏、操作人与操作记录中，刷新当前登录信息让界面同步更新
       const me = await refreshMe()
       if (!me) return
     }
@@ -477,7 +477,7 @@ onMounted(() => {
         <p class="eyebrow">账号与权限</p>
         <h1 class="page-title">账号管理，<em>把好系统的每一道门</em></h1>
         <p class="page-desc">
-          仅管理员可创建、停用账号并重置密码；学生不登录系统，没有账号。系统只区分管理员与教师两种角色，这里是所有登录入口的集中管理处。
+          仅管理员可创建、停用账号并重置密码。系统只区分管理员与教师两种角色，这里是所有登录入口的集中管理处。
         </p>
       </div>
       <div v-if="!forbidden" class="page-actions">
@@ -691,7 +691,7 @@ onMounted(() => {
       <form class="form-stack" novalidate @submit.prevent="submitCreate">
         <p class="form-note">
           <AppIcon name="shield" :size="16" />
-          <span>系统只有管理员与教师两种角色，学生不登录系统、没有账号。新账号首次登录时必须修改初始密码。</span>
+        <span>系统只有管理员与教师两种角色。新账号首次登录时必须修改初始密码。</span>
         </p>
 
         <label class="field">
@@ -731,10 +731,10 @@ onMounted(() => {
         <p class="role-hint">
           <AppIcon name="info" :size="13" />
           <span v-if="createForm.role === 'admin'">
-            管理员可管理账号与学生档案，并使用全部业务功能；请谨慎授予，系统中必须至少保留一位启用中的管理员。
+        管理员可管理账号与系统设置，并使用全部识别功能；请谨慎授予，系统中必须至少保留一位启用中的管理员。
           </span>
           <span v-else>
-            教师可使用识别、作业批改、查看学生与教材等教学功能，不能管理账号，也不能新增、修改或删除学生档案。
+        教师可使用上传识别、结果校对与历史记录等识别功能，不能管理账号，也不能修改系统设置。
           </span>
         </p>
 
@@ -820,7 +820,7 @@ onMounted(() => {
             autocomplete="off"
             :disabled="editSaving"
           />
-          <small>显示名会出现在侧栏、批改人与操作记录中；用户名用于登录，创建后不可修改。</small>
+          <small>显示名会出现在侧栏、操作人与操作记录中；用户名用于登录，创建后不可修改。</small>
         </label>
 
         <div class="field-row">
@@ -831,7 +831,7 @@ onMounted(() => {
               <option value="admin">管理员</option>
             </select>
             <small v-if="isSelfEdit">当前登录账号不能修改角色，避免误降级后失去管理权限；请让另一位管理员操作。</small>
-            <small v-else>降级为教师后，该账号会立即失去账号管理与学生维护权限，已签发的登录状态也会失效。</small>
+            <small v-else>降级为教师后，该账号会立即失去账号管理与系统设置权限，已签发的登录状态也会失效。</small>
           </label>
           <label class="field">
             <span>账号状态 <em>*</em></span>

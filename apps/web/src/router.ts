@@ -260,7 +260,3 @@ export function initRouter(): () => void {
 export function recognitionPath(id: number | string): string {
   return `/recognitions/${id}`
 }
-
-export function assignmentPath(id: number | string): string {
-  return `/assignments/${id}`
-}

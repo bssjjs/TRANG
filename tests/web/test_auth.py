@@ -17,7 +17,12 @@ def test_health_is_public_and_ready_endpoints_require_auth(client: TestClient) -
     assert health.status_code == 200
     assert health.json()["status"] == "ok"
 
-    for path in ("/api/assignments", "/api/recognitions", "/api/students", "/api/textbooks"):
+    for path in (
+        "/api/recognitions",
+        "/api/system/settings",
+        "/api/system/model",
+        "/api/system/logs",
+    ):
         response = client.get(path)
         assert response.status_code == 401
         assert response.json()["code"] == "authentication_error"
@@ -30,7 +35,7 @@ def test_default_admin_must_change_password_before_using_apis(client: TestClient
     data = response.json()
     assert data["user"]["must_change_password"] is True
     old_headers = _bearer(data["access_token"])
-    blocked = client.get("/api/assignments", headers=old_headers)
+    blocked = client.get("/api/recognitions", headers=old_headers)
     assert blocked.status_code == 403
     assert blocked.json()["code"] == "password_change_required"
 
@@ -51,8 +56,8 @@ def test_default_admin_must_change_password_before_using_apis(client: TestClient
     new_headers = _bearer(changed.json()["access_token"])
     assert changed.json()["user"]["must_change_password"] is False
 
-    assert client.get("/api/assignments", headers=old_headers).status_code == 401
-    assert client.get("/api/assignments", headers=new_headers).status_code == 200
+    assert client.get("/api/recognitions", headers=old_headers).status_code == 401
+    assert client.get("/api/recognitions", headers=new_headers).status_code == 200
     assert client.get("/api/auth/me", headers=new_headers).json()["user"]["username"] == "admin"
 
 
@@ -105,7 +110,7 @@ def test_teacher_cannot_manage_users_but_admin_can(
     )
     assert disabled.status_code == 200
     assert disabled.json()["user"]["is_active"] is False
-    stale = client.get("/api/assignments", headers=teacher_headers)
+    stale = client.get("/api/recognitions", headers=teacher_headers)
     assert stale.status_code == 403
     assert stale.json()["code"] == "forbidden"
 
@@ -115,8 +120,13 @@ def test_validation_error_is_localized_and_extra_fields_are_rejected(
 ) -> None:
     """请求体多余字段返回统一的中文校验错误。"""
     response = client.post(
-        "/api/students",
-        json={"name": "张三", "unexpected": 1},
+        "/api/users",
+        json={
+            "username": "teacher3",
+            "display_name": "赵老师",
+            "role": "teacher",
+            "unexpected": 1,
+        },
         headers=admin_headers,
     )
     assert response.status_code == 422
@@ -124,17 +134,18 @@ def test_validation_error_is_localized_and_extra_fields_are_rejected(
     assert body["code"] == "validation_error"
     assert body["detail"] == "请求参数不合法"
     assert body["details"]
-    assert body["details"][0]["field"] == "unexpected"
+    assert any(item["field"] == "unexpected" for item in body["details"])
 
 
-def test_teacher_can_use_recognitions_and_students(
+def test_teacher_can_use_recognitions_but_not_admin_system_logs(
     client: TestClient, teacher: dict[str, Any]
 ) -> None:
     """教师改密后可访问业务接口，初始密码不能再登录。"""
     teacher_headers = teacher["headers"]
-    assert client.get("/api/students", headers=teacher_headers).status_code == 200
     assert client.get("/api/recognitions", headers=teacher_headers).status_code == 200
-    assert client.get("/api/textbooks/reference", headers=teacher_headers).status_code == 200
+    assert client.get("/api/system/settings", headers=teacher_headers).status_code == 200
+    denied = client.get("/api/system/logs", headers=teacher_headers)
+    assert denied.status_code == 403
 
     login_response = client.post(
         "/api/auth/login",

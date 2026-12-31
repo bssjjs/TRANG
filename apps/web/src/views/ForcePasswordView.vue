@@ -30,7 +30,7 @@ async function submit() {
   busy.value = true
   try {
     await changePassword(form.old_password, form.new_password)
-    toast('新密码已生效，欢迎使用点读')
+    toast('新密码已生效，欢迎使用 BRAP')
     navigate('/')
   } catch (err) {
     error.value = errorMessage(err)
@@ -54,14 +54,14 @@ async function submit() {
           <span class="dot on d6"></span>
         </span>
         <div class="force-brand-text">
-          <strong>点读</strong>
+          <strong>BRAP</strong>
           <small>盲文识别与转写</small>
         </div>
       </div>
       <p class="eyebrow">FIRST LOGIN</p>
       <h1>首次登录，请先设置新密码</h1>
       <p class="force-lead">
-        你好，{{ auth.user?.display_name }}。当前使用的是初始密码，为了账号安全，修改密码后才能继续使用工作台。
+        你好，{{ auth.user?.display_name }}。当前使用的是初始密码，为了账号安全，修改密码后才能继续使用 BRAP 工作台。
       </p>
 
       <div v-if="error" class="form-alert form-alert-error" role="alert">

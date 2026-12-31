@@ -15,17 +15,7 @@ from odplatform import __version__
 from odplatform.common import paths
 from odplatform.common.errors import OdpError
 from odplatform.web.errors import WebError
-from odplatform.web.routes import (
-    assignments,
-    auth,
-    exports,
-    recognitions,
-    statistics,
-    students,
-    system,
-    textbooks,
-    users,
-)
+from odplatform.web.routes import auth, recognitions, system, users
 
 logger = logging.getLogger(__name__)
 
@@ -33,9 +23,10 @@ logger = logging.getLogger(__name__)
 def create_app() -> FastAPI:
     """创建 Web API 应用；不负责初始化数据库或启动模型。"""
     application = FastAPI(
-        title="盲文图像识别与转写系统",
+        title="BRAP：基于 YOLO 的盲文图像识别与转写系统",
         description=(
-            "基于 YOLO 的盲文图像识别、转写、人工校对、作业批改与统计导出后端。"
+            "凸点检测、点阵网格拟合、疑似漏点提醒、拼音/数字/标点转写、"
+            "常用字候选人工点选、人工校对与导出的后端。"
             "除健康检查外的接口都需要 Bearer 访问令牌。"
         ),
         version=__version__,
@@ -44,12 +35,7 @@ def create_app() -> FastAPI:
     application.include_router(system.router)
     application.include_router(auth.router)
     application.include_router(users.router)
-    application.include_router(students.router)
-    application.include_router(textbooks.router)
     application.include_router(recognitions.router)
-    application.include_router(assignments.router)
-    application.include_router(statistics.router)
-    application.include_router(exports.router)
 
     dist_dir = paths.get_workspace() / "apps" / "web" / "dist"
     index_file = dist_dir / "index.html"
@@ -60,11 +46,11 @@ def create_app() -> FastAPI:
         if index_file.is_file():
             return FileResponse(index_file)
         return {
-            "service": "odplatform-web",
+            "service": "brap-web",
             "version": __version__,
             "docs": "/docs",
             "health": "/api/health",
-            "message": "盲文图像识别与转写系统后端服务",
+            "message": "BRAP 盲文图像识别与转写系统后端服务",
         }
 
     if index_file.is_file():

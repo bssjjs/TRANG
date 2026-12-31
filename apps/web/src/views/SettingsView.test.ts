@@ -1,350 +1,394 @@
-import { afterEach, describe, expect, it, vi } from 'vitest'
-import { flushPromises, mount, type DOMWrapper, type VueWrapper } from '@vue/test-utils'
+import { flushPromises, mount } from '@vue/test-utils'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import SettingsView from './SettingsView.vue'
+import type { ModelInfo, OperationLog, SettingSchemaItem, SettingsPayload } from '../types'
 
 const mocks = vi.hoisted(() => ({
   get: vi.fn(),
+  post: vi.fn(),
   put: vi.fn(),
   toast: vi.fn(),
 }))
 
 vi.mock('../api', () => ({
-  api: { get: mocks.get, put: mocks.put },
+  api: {
+    get: mocks.get,
+    post: mocks.post,
+    patch: vi.fn(),
+    put: mocks.put,
+    delete: vi.fn(),
+    blob: vi.fn(),
+    download: vi.fn(),
+  },
   errorMessage: (error: unknown) => (error instanceof Error ? error.message : String(error)),
   errorHint: () => '',
 }))
 
-vi.mock('../ui', () => ({
-  toast: mocks.toast,
-}))
+vi.mock('../ui', () => ({ toast: mocks.toast }))
 
-interface TileView {
-  value: string
-  raw: string
-  missing: boolean
+function makeSchema(values: Record<string, number> = {}): SettingSchemaItem[] {
+  const base = [
+    {
+      key: 'conf_threshold',
+      label: '凸点置信度阈值',
+      description: '凸点检测框的置信度过滤阈值',
+      value: 0.25,
+      default: 0.25,
+      min: 0.05,
+      max: 0.95,
+      type: 'float',
+    },
+    {
+      key: 'iou_threshold',
+      label: 'NMS IoU 阈值',
+      description: '非极大值抑制的 IoU 阈值',
+      value: 0.45,
+      default: 0.45,
+      min: 0.1,
+      max: 0.9,
+      type: 'float',
+    },
+    {
+      key: 'max_detections',
+      label: '最大候选数',
+      description: '单张图片最多保留的候选凸点数',
+      value: 300,
+      default: 300,
+      min: 1,
+      max: 5000,
+      type: 'int',
+    },
+    {
+      key: 'row_pitch',
+      label: '行距先验',
+      description: '0 表示自动估计行距',
+      value: 0,
+      default: 0,
+      min: 0,
+      max: 200,
+      type: 'float',
+    },
+    {
+      key: 'col_pitch',
+      label: '列距先验',
+      description: '0 表示自动估计列距',
+      value: 0,
+      default: 0,
+      min: 0,
+      max: 200,
+      type: 'float',
+    },
+  ]
+  return base.map((item) => ({ ...item, value: values[item.key] ?? item.value })) as SettingSchemaItem[]
 }
 
-function tileMap(root: DOMWrapper<Element>): Record<string, TileView> {
-  const result: Record<string, TileView> = {}
-  for (const tile of root.findAll('.metric-tile')) {
-    const label = tile.find('.metric-tile-label').text()
-    result[label] = {
-      value: tile.find('.metric-tile-value').text(),
-      raw: tile.find('.metric-tile-raw').exists() ? tile.find('.metric-tile-raw').text() : '',
-      missing: tile.classes().includes('is-missing'),
-    }
+function makeSettingsPayload(values: Record<string, number> = {}): SettingsPayload {
+  const settings: Record<string, number> = {
+    conf_threshold: 0.25,
+    iou_threshold: 0.45,
+    max_detections: 300,
+    row_pitch: 0,
+    col_pitch: 0,
+    ...values,
   }
-  return result
+  return { settings, schema: makeSchema(settings) }
 }
 
-function sectionByTitle(wrapper: VueWrapper, title: string): DOMWrapper<Element> {
-  const section = wrapper
-    .findAll('section.card')
-    .find((item) => item.find('.section-title').text().includes(title))
-  if (!section) throw new Error(`未找到区块：${title}`)
-  return section
+const modelInfo: ModelInfo = {
+  model_name: 'YOLOv8n-dots',
+  model_ready: true,
+  engine: 'onnxruntime',
+  classes: ['dot'],
+  metrics: {
+    val: { mAP50: 0.95, precision: 0.9 },
+    test: null,
+    traditional: null,
+    layout: { val: { dot_precision: 0.75, char_accuracy: 0.92 }, test: null },
+  },
+  training: { epochs: 100, batch: 16 },
+  notes: '凸点检测模型卡说明',
+  card_error: '',
 }
 
-function evalBlock(wrapper: VueWrapper, title: string): DOMWrapper<Element> {
-  const block = wrapper
-    .findAll('.eval-block')
-    .find((item) => item.find('.sub-title').text().includes(title))
-  if (!block) throw new Error(`未找到评估区块：${title}`)
-  return block
+const logItem: OperationLog = {
+  id: 1,
+  created_at: '2026-12-31T10:00:00',
+  actor_username: 'admin',
+  actor_role: '',
+  action: 'recognition.proofread',
+  target_type: 'recognition',
+  target_id: 11,
+  detail: '更新 2 个 token 的人工校对',
 }
 
-async function mountSettings(card: unknown): Promise<VueWrapper> {
-  mocks.get.mockImplementation((url: string) => {
-    if (url === '/system/model') return Promise.resolve(card)
-    return Promise.resolve({ status: 'ok', service: 'odplatform', version: '1.2.3' })
+interface SetupOptions {
+  model?: ModelInfo | null
+  settings?: SettingsPayload
+  logs?: OperationLog[]
+}
+
+function setupApi(options: SetupOptions = {}) {
+  const model = options.model === undefined ? modelInfo : options.model
+  const settings = options.settings ?? makeSettingsPayload()
+  const logs = options.logs ?? [logItem]
+  mocks.get.mockImplementation((path: string) => {
+    if (path === '/system/model') {
+      return model ? Promise.resolve(model) : Promise.reject(new Error('模型信息不可用'))
+    }
+    if (path === '/system/settings') return Promise.resolve(settings)
+    if (path === '/system/logs?limit=100') {
+      return Promise.resolve({ items: logs, total: logs.length, limit: 100, offset: 0 })
+    }
+    return Promise.reject(new Error(`未预期的 GET ${path}`))
   })
-  const wrapper = mount(SettingsView, {
-    global: {
-      stubs: { AppIcon: true, EmptyState: true },
-    },
-  })
-  await flushPromises()
-  return wrapper
 }
 
-const realLikeModelCard = {
-  dataset: 'dsbi',
-  model: 'braille-yolo',
-  model_dir: 'models/dsbi/braille-yolo',
-  num_classes: 3,
-  classes: ['a', 'b', 'c'],
-  created_at: '2026-06-01T10:00:00',
-  source_run: 'run-20260601-100000',
-  threshold: {
-    selected: 0.12,
-    effective: 0.12,
-    override: null,
-    is_overridden: false,
-    criterion: 'f1',
-    iou: 0.5,
-    selected_metrics: {
-      precision: 0.8,
-      recall: 0.7,
-      f1: 0.7467,
-      localization_recall: 0.91,
-      tp: 120,
-      fp: 30,
-      fn: 51,
-    },
-    fallback: false,
-  },
-  val: {
-    metrics: {
-      mAP50: 0.85,
-      mAP50_95: 0.6,
-      precision: 0.8,
-      recall: 0.7,
-      fitness: 0.654321,
-    },
-    source: 'runs/run-20260601-100000/val',
-  },
-  test: {
-    run_id: 'run-20260602-100000',
-    evaluated_at: '2026-06-02T10:00:00',
-    threshold: 0.12,
-    iou_threshold: 0.5,
-    nms_iou: 0.5,
-    metrics: {
-      mAP50: 0.83,
-      mAP50_95: 0.58,
-    },
-    overall: {
-      images: 10,
-      gt: 200,
-      pred: 180,
-      tp: 150,
-      fp: 30,
-      fn: 50,
-      precision: 0.8333,
-      recall: 0.75,
-      f1: 0.7895,
-      localization_recall: 0.9,
-    },
-    predictions: 'runs/run-20260602-100000/test/predictions.json',
-    note: '测试集已冻结，不参与模型选择或阈值调参',
-  },
+function mountView() {
+  return mount(SettingsView)
 }
 
-afterEach(() => {
-  mocks.get.mockReset()
-  mocks.put.mockReset()
-  mocks.toast.mockReset()
+function inputValue(wrapper: ReturnType<typeof mountView>, key: string): string {
+  return (wrapper.find(`#setting-${key}`).element as HTMLInputElement).value
+}
+
+beforeEach(() => {
+  Object.values(mocks).forEach((mock) => mock.mockReset())
 })
 
-describe('SettingsView 指标映射与格式化', () => {
-  it('按真实模型卡结构渲染 test.metrics、test.overall、selected_metrics 与 val.metrics', async () => {
-    const wrapper = await mountSettings(realLikeModelCard)
+afterEach(() => {
+  vi.restoreAllMocks()
+})
 
-    const testMetrics = tileMap(evalBlock(wrapper, '检测指标'))
-    expect(Object.keys(testMetrics)).toEqual(['mAP@0.5', 'mAP@0.5:0.95'])
-    expect(testMetrics['mAP@0.5']).toEqual({
-      value: '83.00%',
-      raw: '原始值 0.83（0–1）',
-      missing: false,
-    })
-    expect(testMetrics['mAP@0.5:0.95']).toEqual({
-      value: '58.00%',
-      raw: '原始值 0.58（0–1）',
-      missing: false,
-    })
-    expect(evalBlock(wrapper, '检测指标').text()).not.toContain('为空或缺失')
+describe('SettingsView 系统设置', () => {
+  it('加载凸点模型状态与指标、参数表单和操作日志', async () => {
+    setupApi()
+    const wrapper = mountView()
+    await flushPromises()
 
-    const overall = tileMap(evalBlock(wrapper, '整体统计'))
-    expect(Object.keys(overall)).toEqual([
-      '图像数',
-      'GT 框数',
-      '预测框数',
-      'TP（真正例）',
-      'FP（假正例）',
-      'FN（假负例）',
-      'Precision（精确率）',
-      'Recall（召回率）',
-      'F1',
-      '定位召回率',
-    ])
-    expect(overall['图像数']).toEqual({ value: '10', raw: '', missing: false })
-    expect(overall['GT 框数']).toEqual({ value: '200', raw: '', missing: false })
-    expect(overall['预测框数']).toEqual({ value: '180', raw: '', missing: false })
-    expect(overall['TP（真正例）']).toEqual({ value: '150', raw: '', missing: false })
-    expect(overall['FP（假正例）']).toEqual({ value: '30', raw: '', missing: false })
-    expect(overall['FN（假负例）']).toEqual({ value: '50', raw: '', missing: false })
-    expect(overall['Precision（精确率）']).toEqual({
-      value: '83.33%',
-      raw: '原始值 0.8333（0–1）',
-      missing: false,
-    })
-    expect(overall['Recall（召回率）']).toEqual({
-      value: '75.00%',
-      raw: '原始值 0.75（0–1）',
-      missing: false,
-    })
-    expect(overall['F1']).toEqual({
-      value: '78.95%',
-      raw: '原始值 0.7895（0–1）',
-      missing: false,
-    })
-    expect(overall['定位召回率']).toEqual({
-      value: '90.00%',
-      raw: '原始值 0.9（0–1）',
-      missing: false,
-    })
-    expect(evalBlock(wrapper, '整体统计').text()).not.toContain('为空或缺失')
+    expect(mocks.get).toHaveBeenCalledWith('/system/model')
+    expect(mocks.get).toHaveBeenCalledWith('/system/settings')
+    expect(mocks.get).toHaveBeenCalledWith('/system/logs?limit=100')
 
-    const thresholdTiles = tileMap(wrapper.find('.selected-metrics'))
-    expect(Object.keys(thresholdTiles)).toEqual([
-      'Precision（精确率）',
-      'Recall（召回率）',
-      'F1',
-      '定位召回率',
-      'TP（真正例）',
-      'FP（假正例）',
-      'FN（假负例）',
-    ])
-    expect(thresholdTiles['Precision（精确率）']).toEqual({
-      value: '80.00%',
-      raw: '原始值 0.8（0–1）',
-      missing: false,
-    })
-    expect(thresholdTiles['Recall（召回率）']).toEqual({
-      value: '70.00%',
-      raw: '原始值 0.7（0–1）',
-      missing: false,
-    })
-    expect(thresholdTiles['F1']).toEqual({
-      value: '74.67%',
-      raw: '原始值 0.7467（0–1）',
-      missing: false,
-    })
-    expect(thresholdTiles['定位召回率']).toEqual({
-      value: '91.00%',
-      raw: '原始值 0.91（0–1）',
-      missing: false,
-    })
-    expect(thresholdTiles['TP（真正例）']).toEqual({ value: '120', raw: '', missing: false })
-    expect(thresholdTiles['FP（假正例）']).toEqual({ value: '30', raw: '', missing: false })
-    expect(thresholdTiles['FN（假负例）']).toEqual({ value: '51', raw: '', missing: false })
-    expect(wrapper.find('.selected-metrics').text()).not.toContain('selected_metrics 为空')
+    const modelCard = wrapper.find('[data-testid="model-card"]')
+    expect(modelCard.text()).toContain('YOLOv8n-dots')
+    expect(modelCard.text()).toContain('模型就绪')
+    expect(modelCard.text()).toContain('onnxruntime')
+    expect(modelCard.text()).toContain('dot')
+    expect(modelCard.text()).toContain('凸点检测模型卡说明')
+    expect(modelCard.find('[data-metric="val"]').text()).toContain('0.95')
+    expect(modelCard.find('[data-metric="val"]').text()).toContain('0.9')
+    expect(modelCard.find('[data-metric="test"]').text()).toContain('暂无')
+    expect(modelCard.find('[data-metric="traditional"]').text()).toContain('暂无')
+    expect(modelCard.find('[data-metric="layout"]').text()).toContain('凸点精确率')
+    expect(modelCard.find('[data-metric="layout"]').text()).toContain('0.92')
+    expect(modelCard.text()).toContain('100')
+    expect(modelCard.text()).not.toContain('63 类')
 
-    const val = tileMap(sectionByTitle(wrapper, '验证集评估'))
-    expect(Object.keys(val)).toEqual([
-      'mAP@0.5',
-      'mAP@0.5:0.95',
-      'Precision（精确率）',
-      'Recall（召回率）',
-      'Fitness（综合适应度）',
-    ])
-    expect(val['mAP@0.5'].value).toBe('85.00%')
-    expect(val['mAP@0.5:0.95'].value).toBe('60.00%')
-    expect(val['Precision（精确率）'].value).toBe('80.00%')
-    expect(val['Recall（召回率）'].value).toBe('70.00%')
-    expect(val['Fitness（综合适应度）']).toEqual({
-      value: '0.6543',
-      raw: '原始值 0.6543',
-      missing: false,
-    })
+    const settingsCard = wrapper.find('[data-testid="settings-card"]')
+    expect(settingsCard.text()).toContain('凸点置信度阈值')
+    expect(settingsCard.text()).toContain('NMS IoU 阈值')
+    expect(settingsCard.text()).toContain('最大候选数')
+    expect(settingsCard.text()).toContain('行距先验')
+    expect(settingsCard.text()).toContain('列距先验')
+    expect(settingsCard.findAll('.setting-field')).toHaveLength(5)
+    expect(inputValue(wrapper, 'conf_threshold')).toBe('0.25')
+    expect(inputValue(wrapper, 'iou_threshold')).toBe('0.45')
+    expect(inputValue(wrapper, 'max_detections')).toBe('300')
+    expect(inputValue(wrapper, 'row_pitch')).toBe('0')
 
-    wrapper.unmount()
+    const logsCard = wrapper.find('[data-testid="logs-card"]')
+    const row = logsCard.find('tbody tr')
+    expect(row.exists()).toBe(true)
+    expect(row.find('.cell-time').text()).toContain('2026-12-31')
+    expect(row.find('.cell-actor').text()).toContain('admin')
+    expect(row.text()).toContain('recognition.proofread')
+    expect(row.find('.cell-target').text()).toContain('recognition #11')
+    expect(row.find('.cell-detail').text()).toContain('更新 2 个 token 的人工校对')
+
+    // 日志可刷新
+    await logsCard.find('[data-action="refresh-logs"]').trigger('click')
+    await flushPromises()
+    expect(mocks.get.mock.calls.filter(([path]) => path === '/system/logs?limit=100')).toHaveLength(2)
   })
 
-  it('部分指标缺失时显示占位符而不是误报整组为空，计数 0 仍有效', async () => {
-    const wrapper = await mountSettings({
-      ...realLikeModelCard,
-      threshold: {
-        ...realLikeModelCard.threshold,
-        selected_metrics: {
-          recall: 0.7,
-          localization_recall: 0.9,
-          tp: 3,
-          fp: 0,
-        },
-      },
-      test: {
-        ...realLikeModelCard.test,
-        metrics: { mAP50: 0.83 },
-        overall: {
-          images: 10,
-          pred: 180,
-          localization_recall: 0.9,
-          precision: null,
-          f1: 'not-a-number',
-        },
-      },
-    })
+  it('只把修改过的字段以数字类型 PUT 到 /system/settings，成功后更新记录', async () => {
+    const initial = makeSettingsPayload()
+    setupApi({ settings: initial })
+    mocks.put.mockResolvedValue(
+      makeSettingsPayload({ conf_threshold: 0.3, max_detections: 500 }),
+    )
+    const wrapper = mountView()
+    await flushPromises()
 
-    const testMetrics = tileMap(evalBlock(wrapper, '检测指标'))
-    expect(testMetrics['mAP@0.5']).toEqual({
-      value: '83.00%',
-      raw: '原始值 0.83（0–1）',
-      missing: false,
-    })
-    expect(testMetrics['mAP@0.5:0.95']).toEqual({
-      value: '—',
-      raw: '未记录',
-      missing: true,
-    })
-    expect(evalBlock(wrapper, '检测指标').text()).not.toContain('为空或缺失')
+    await wrapper.find('#setting-conf_threshold').setValue('0.3')
+    await wrapper.find('#setting-max_detections').setValue('500')
+    expect(wrapper.findAll('.setting-field .badge').map((node) => node.text())).toEqual([
+      '已修改',
+      '已修改',
+    ])
 
-    const overall = tileMap(evalBlock(wrapper, '整体统计'))
-    expect(Object.keys(overall)).toHaveLength(10)
-    expect(overall['图像数']).toEqual({ value: '10', raw: '', missing: false })
-    expect(overall['预测框数']).toEqual({ value: '180', raw: '', missing: false })
-    expect(overall['定位召回率']).toEqual({
-      value: '90.00%',
-      raw: '原始值 0.9（0–1）',
-      missing: false,
-    })
-    expect(overall['Precision（精确率）']).toEqual({ value: '—', raw: '未记录', missing: true })
-    expect(overall['F1']).toEqual({ value: '—', raw: '未记录', missing: true })
-    expect(overall['GT 框数']).toEqual({ value: '—', raw: '未记录', missing: true })
-    expect(evalBlock(wrapper, '整体统计').text()).not.toContain('为空或缺失')
+    await wrapper.find('form.settings-form').trigger('submit')
+    await flushPromises()
 
-    const thresholdTiles = tileMap(wrapper.find('.selected-metrics'))
-    expect(thresholdTiles['Recall（召回率）'].value).toBe('70.00%')
-    expect(thresholdTiles['定位召回率'].value).toBe('90.00%')
-    expect(thresholdTiles['TP（真正例）']).toEqual({ value: '3', raw: '', missing: false })
-    expect(thresholdTiles['FP（假正例）']).toEqual({ value: '0', raw: '', missing: false })
-    expect(thresholdTiles['Precision（精确率）']).toEqual({
-      value: '—',
-      raw: '未记录',
-      missing: true,
-    })
-    expect(thresholdTiles['FN（假负例）']).toEqual({ value: '—', raw: '未记录', missing: true })
-    expect(wrapper.find('.selected-metrics').text()).not.toContain('selected_metrics 为空')
+    expect(mocks.put).toHaveBeenCalledTimes(1)
+    const [path, payload] = mocks.put.mock.calls[0] as [string, Record<string, unknown>]
+    expect(path).toBe('/system/settings')
+    expect(payload).toEqual({ conf_threshold: 0.3, max_detections: 500 })
+    expect(Object.keys(payload).sort()).toEqual(['conf_threshold', 'max_detections'])
+    expect(Object.values(payload).every((value) => typeof value === 'number')).toBe(true)
 
-    wrapper.unmount()
+    expect(mocks.toast).toHaveBeenCalledWith('系统参数已保存')
+    expect(wrapper.find('[data-testid="settings-card"] [role="status"]').text()).toContain(
+      '已保存 2 项系统参数',
+    )
+    expect(inputValue(wrapper, 'conf_threshold')).toBe('0.3')
+    expect(inputValue(wrapper, 'max_detections')).toBe('500')
+    expect(wrapper.findAll('.setting-field .badge')).toHaveLength(0)
   })
 
-  it('test.metrics 为空但 test.overall 有数据时只提示检测指标为空', async () => {
-    const wrapper = await mountSettings({
-      ...realLikeModelCard,
-      threshold: { ...realLikeModelCard.threshold, selected_metrics: null },
-      test: {
-        ...realLikeModelCard.test,
+  it('前端校验范围与整数，非法输入拦截保存并展示错误；服务端失败时保留已编辑值', async () => {
+    setupApi()
+    mocks.put.mockRejectedValueOnce(new Error('保存失败：参数不合法'))
+    const wrapper = mountView()
+    await flushPromises()
+
+    await wrapper.find('#setting-conf_threshold').setValue('1.5')
+    expect(wrapper.find('[data-setting="conf_threshold"] .field-error').text()).toContain(
+      '不能大于 0.95',
+    )
+    await wrapper.find('form.settings-form').trigger('submit')
+    await flushPromises()
+    expect(mocks.put).not.toHaveBeenCalled()
+    expect(wrapper.find('.settings-form > [role="alert"]').text()).toContain('参数校验未通过')
+    expect(wrapper.find('.settings-form > [role="alert"]').text()).toContain('不能大于 0.95')
+
+    await wrapper.find('#setting-max_detections').setValue('5.5')
+    await wrapper.find('#setting-conf_threshold').setValue('0.3')
+    expect(
+      wrapper.find('[data-setting="max_detections"] .field-error').text(),
+    ).toContain('必须是整数')
+    await wrapper.find('form.settings-form').trigger('submit')
+    await flushPromises()
+    expect(mocks.put).not.toHaveBeenCalled()
+
+    await wrapper.find('#setting-max_detections').setValue('500')
+    await wrapper.find('form.settings-form').trigger('submit')
+    await flushPromises()
+    expect(mocks.put).toHaveBeenCalledWith('/system/settings', {
+      conf_threshold: 0.3,
+      max_detections: 500,
+    })
+    expect(wrapper.find('.settings-form > [role="alert"]').text()).toContain(
+      '保存失败：参数不合法',
+    )
+    // 保存失败后草稿仍保留用户的修改
+    expect(inputValue(wrapper, 'conf_threshold')).toBe('0.3')
+    expect(inputValue(wrapper, 'max_detections')).toBe('500')
+    expect(wrapper.findAll('.setting-field .badge')).toHaveLength(2)
+  })
+
+  it('恢复默认值只填回草稿不提交，点击保存才提交修改后的默认值', async () => {
+    setupApi()
+    const wrapper = mountView()
+    await flushPromises()
+
+    await wrapper.find('#setting-conf_threshold').setValue('0.5')
+    await wrapper.find('#setting-row_pitch').setValue('12')
+    await wrapper.find('[data-action="restore-defaults"]').trigger('click')
+    await flushPromises()
+
+    expect(mocks.put).not.toHaveBeenCalled()
+    expect(inputValue(wrapper, 'conf_threshold')).toBe('0.25')
+    expect(inputValue(wrapper, 'row_pitch')).toBe('0')
+    expect(wrapper.find('[data-testid="settings-card"] [role="status"]').text()).toContain(
+      '已填入默认值，尚未保存',
+    )
+
+    // 草稿与已保存值一致时不会发起 PUT
+    await wrapper.find('form.settings-form').trigger('submit')
+    await flushPromises()
+    expect(mocks.put).not.toHaveBeenCalled()
+
+    // 修改一项后再恢复默认并保存
+    await wrapper.find('#setting-conf_threshold').setValue('0.6')
+    await wrapper.find('#setting-iou_threshold').setValue('0.6')
+    await wrapper.find('[data-action="restore-defaults"]').trigger('click')
+    await wrapper.find('#setting-conf_threshold').setValue('0.5')
+    mocks.put.mockResolvedValue(makeSettingsPayload({ conf_threshold: 0.5 }))
+    await wrapper.find('form.settings-form').trigger('submit')
+    await flushPromises()
+
+    expect(mocks.put).toHaveBeenCalledTimes(1)
+    expect(mocks.put).toHaveBeenCalledWith('/system/settings', { conf_threshold: 0.5 })
+  })
+
+  it('恢复默认参数并清空测试记录：取消不调用，确认后 POST {confirm:true} 并刷新设置与模型', async () => {
+    setupApi()
+    const wrapper = mountView()
+    await flushPromises()
+
+    const confirmSpy = vi.spyOn(window, 'confirm').mockReturnValueOnce(false)
+    mocks.post.mockResolvedValue({ cleared_recognitions: 12 })
+    await wrapper.find('[data-action="reset-system"]').trigger('click')
+    await flushPromises()
+    expect(confirmSpy).toHaveBeenCalledTimes(1)
+    expect(confirmSpy.mock.calls[0][0]).toContain('确定恢复默认参数并清空全部识别测试记录吗')
+    expect(mocks.post).not.toHaveBeenCalled()
+
+    confirmSpy.mockReturnValueOnce(true)
+    mocks.get.mockClear()
+    mocks.get.mockImplementation((path: string) => {
+      if (path === '/system/model') return Promise.resolve(modelInfo)
+      if (path === '/system/settings') {
+        return Promise.resolve(makeSettingsPayload({ conf_threshold: 0.4 }))
+      }
+      return Promise.resolve({ items: [], total: 0, limit: 100, offset: 0 })
+    })
+    await wrapper.find('#setting-conf_threshold').setValue('0.4')
+    await wrapper.find('[data-action="reset-system"]').trigger('click')
+    await flushPromises()
+
+    expect(mocks.post).toHaveBeenCalledTimes(1)
+    expect(mocks.post).toHaveBeenCalledWith('/system/reset', { confirm: true })
+    const postedBody = mocks.post.mock.calls[0][1] as Record<string, unknown>
+    expect(Object.keys(postedBody)).toEqual(['confirm'])
+    expect(postedBody.confirm).toBe(true)
+    expect(typeof postedBody.confirm).toBe('boolean')
+
+    const refreshed = mocks.get.mock.calls.map(([path]) => path)
+    expect(refreshed).toContain('/system/settings')
+    expect(refreshed).toContain('/system/model')
+    expect(wrapper.find('[data-testid="reset-card"] [role="status"]').text()).toContain(
+      '已恢复默认参数并清空 12 条识别测试记录',
+    )
+    expect(mocks.toast).toHaveBeenCalledWith('已恢复默认参数并清空 12 条识别测试记录')
+    // 重置后重新载入了设置，草稿与刷新后的值一致
+    expect(inputValue(wrapper, 'conf_threshold')).toBe('0.4')
+    expect(wrapper.findAll('.setting-field .badge')).toHaveLength(0)
+  })
+
+  it('模型未就绪时展示未就绪状态与模型卡错误，指标为空时显示暂无', async () => {
+    setupApi({
+      model: {
+        model_name: 'YOLOv8n-dots',
+        model_ready: false,
+        engine: 'onnxruntime',
+        classes: ['dot'],
         metrics: {},
-        overall: { images: 10, gt: 200, pred: 180, localization_recall: 0.9 },
+        training: null,
+        notes: '',
+        card_error: '模型权重缺失，请先训练或指定模型路径',
       },
     })
+    const wrapper = mountView()
+    await flushPromises()
 
-    const metricsBlock = evalBlock(wrapper, '检测指标')
-    expect(metricsBlock.find('.metric-tile').exists()).toBe(false)
-    expect(metricsBlock.text()).toContain('test.metrics 为空或缺失')
-
-    const overallBlock = evalBlock(wrapper, '整体统计')
-    const overall = tileMap(overallBlock)
-    expect(overall['预测框数']).toEqual({ value: '180', raw: '', missing: false })
-    expect(overall['定位召回率'].value).toBe('90.00%')
-    expect(overallBlock.text()).not.toContain('test.overall 为空或缺失')
-
-    const selected = wrapper.find('.selected-metrics')
-    expect(selected.find('.metric-tile').exists()).toBe(false)
-    expect(selected.text()).toContain('threshold.selected_metrics 为空')
-
-    wrapper.unmount()
+    const modelCard = wrapper.find('[data-testid="model-card"]')
+    expect(modelCard.text()).toContain('模型未就绪')
+    expect(modelCard.find('.model-card-error').text()).toContain('模型权重缺失')
+    expect(modelCard.find('[data-metric="val"]').text()).toContain('暂无')
+    expect(modelCard.find('[data-metric="test"]').text()).toContain('暂无')
+    expect(modelCard.find('[data-metric="traditional"]').text()).toContain('暂无')
   })
 })

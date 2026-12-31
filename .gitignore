@@ -43,6 +43,10 @@ Thumbs.db
 !/models/dsbi/
 /models/dsbi/*
 !/models/dsbi/braille-yolo/
+!/models/dsbi_dots/
+/models/dsbi_dots/*
+!/models/dsbi_dots/braille-dots/
+!/models/dsbi_dots/demo/
 /var/
 
 # MLflow 本地实验追踪（mlflow.db 为 SQLite 后端库，mlruns/mlartifacts 为产物目录）

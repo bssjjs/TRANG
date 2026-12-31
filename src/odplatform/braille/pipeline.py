@@ -1,118 +1,230 @@
-"""盲文端到端流水线：依次串联预处理、推理、转写、校对模板与导出运行。
-
-流水线本身不创建运行目录；每个阶段各自通过 ``start_run`` 记录可追溯产物，
-并用运行引用串联，因此任意阶段都能单独重跑或替换。
-"""
+"""端到端凸点识别流水线：质量检查、纠偏、凸点检测、网格拟合、解码与标注图。"""
 
 from __future__ import annotations
 
-from collections.abc import Sequence
-from dataclasses import dataclass
-from pathlib import Path
 from typing import Any
 
-from odplatform.braille.export import export_transcription
-from odplatform.braille.proofread import create_proofread
-from odplatform.braille.service import preprocess_path, transcribe_run
-from odplatform.common.naming import check_name
-from odplatform.infer.service import DEFAULT_NMS_IOU, run_inference
-from odplatform.model.config import ModelConfig
+import cv2
+import numpy as np
 
-DEFAULT_PIPELINE_DEDUPE_IOU = 0.8
+from odplatform.braille.dot_recognition import recognize_dots
+from odplatform.braille.dot_runtime import get_layout_detector, layout_model_available
+from odplatform.braille.layout_recognition import recognize_layout
+from odplatform.braille.preprocess import (
+    PreprocessParams,
+    _rotate,
+    assess_framing,
+    preprocess_image,
+)
 
-
-@dataclass
-class PipelineResult:
-    """一次端到端流水线的各阶段引用与摘要。"""
-
-    dataset: str
-    source: str
-    preprocess_ref: str
-    infer_ref: str
-    transcribe_ref: str
-    proofread_ref: str | None
-    export_ref: str
-    preprocess_summary: dict[str, Any]
-    infer_summary: dict[str, Any]
-    transcribe_summary: dict[str, Any]
-    proofread_summary: dict[str, Any] | None
-    export_summary: dict[str, Any]
-    export_files: dict[str, str | None]
+CANDIDATE_CONFIDENCE = 0.03
+"""低于确认阈值但仍进入网格拟合的低置信度候选下限。"""
 
 
-def run_pipeline(
-    cfg: ModelConfig,
-    source: str | Path,
-    *,
-    model_ref: str = "production",
-    conf: float | None = None,
-    iou: float = DEFAULT_NMS_IOU,
-    dedupe_iou: float | None = DEFAULT_PIPELINE_DEDUPE_IOU,
-    preferred_phrases: list[str] | None = None,
-    phrases_file: Path | None = None,
-    formats: str | Sequence[str] | None = None,
-    title: str | None = None,
-    make_proofread: bool = True,
-) -> PipelineResult:
-    """对单张图片或文件夹执行完整盲文处理流水线。
+def _map_box(box: list[float], inverse: np.ndarray) -> list[float]:
+    """把纠偏图中的框映射回原图坐标（取四角变换后的外接框）。"""
+    x1, y1, x2, y2 = [float(v) for v in box]
+    corners = np.array([[x1, y1, 1.0], [x2, y1, 1.0], [x2, y2, 1.0], [x1, y2, 1.0]])
+    mapped = corners @ inverse.T
+    xs = mapped[:, 0]
+    ys = mapped[:, 1]
+    return [
+        round(float(xs.min()), 2),
+        round(float(ys.min()), 2),
+        round(float(xs.max()), 2),
+        round(float(ys.max()), 2),
+    ]
 
-    阶段顺序：预处理与质量校验 → YOLO 推理（可选重复框抑制）→ 规则转写与
-    中文候选 → 生成人工校对稿模板 → 导出 TXT/Word/标注图（默认导出自
-    动转写稿；保存人工校对后请用 ``odp braille export`` 导出 reviewed 运行）。
 
-    Args:
-        cfg: 模型配置，提供数据集名与默认模型。
-        source: 单张图片或图片文件夹路径（支持 JPG/PNG/BMP，目录会递归）。
-        model_ref: 模型别名、模型名或训练 run_id，默认 production。
-        conf: 置信度阈值覆盖；默认使用模型卡验证集选定阈值。
-        iou: YOLO NMS 的 IoU 阈值。
-        dedupe_iou: 类别无关重复框抑制阈值；传 None 关闭，默认 0.8。
-        preferred_phrases: 偏好词句列表。
-        phrases_file: 偏好词句 UTF-8 文本文件。
-        formats: 导出格式，逗号分隔或序列；默认 txt,docx,images。
-        title: 导出文档标题。
-        make_proofread: 是否生成校对稿模板，默认生成。
+def _remap_boxes(result: dict[str, Any], inverse: np.ndarray) -> None:
+    """把识别结果中所有框从纠偏坐标映射回原图，便于前端在原图上高亮。"""
+    for cell in result.get("cells", []):
+        if isinstance(cell.get("cell_box"), list):
+            cell["cell_box_work"] = list(cell["cell_box"])
+            cell["cell_box"] = _map_box(cell["cell_box"], inverse)
+        for slot in cell.get("slots", []):
+            if isinstance(slot.get("box"), list):
+                slot["box"] = _map_box(slot["box"], inverse)
+            if isinstance(slot.get("dot_box"), list):
+                slot["dot_box"] = _map_box(slot["dot_box"], inverse)
+    for outlier in result.get("outliers", []):
+        if isinstance(outlier.get("box"), list):
+            outlier["box"] = _map_box(outlier["box"], inverse)
+
+
+def analyze_image_quality(
+    image_bgr: np.ndarray,
+) -> tuple[dict[str, Any], np.ndarray, float, np.ndarray]:
+    """评估清晰度、亮度、对比度、倾斜角与取景，并返回纠偏后的灰度图与旋转矩阵。
 
     Returns:
-        各阶段运行引用、摘要与导出文件相对路径。
-
-    Raises:
-        BrailleInputError: 输入图片不可用、转写/校对/导出输入不合法。
-        InferError: 推理失败或参数非法。
-        ModelError: 模型不可用。
+        ``(quality_dict, deskewed_gray, applied_angle, matrix)``；未纠偏时 ``matrix`` 为单位矩阵。
     """
-    dataset = check_name(cfg.dataset, "数据集名")
-    source_path = Path(source)
-    preprocess = preprocess_path(source_path, dataset=dataset, recursive=True)
-    inference = run_inference(
-        cfg,
-        source_path,
-        model_ref=model_ref,
-        conf=conf,
-        iou=iou,
-        dedupe_iou=dedupe_iou,
-    )
-    infer_ref = f"{inference['dataset']}/infer/{inference['run_id']}"
-    transcribe = transcribe_run(
-        infer_ref,
-        preferred_phrases=preferred_phrases,
-        phrases_file=phrases_file,
-    )
-    proofread = create_proofread(transcribe.run_ref) if make_proofread else None
-    export_source = proofread.run_ref if proofread is not None else transcribe.run_ref
-    exported = export_transcription(export_source, formats=formats, title=title)
-    return PipelineResult(
-        dataset=dataset,
-        source=str(source_path),
-        preprocess_ref=preprocess.run_ref,
-        infer_ref=infer_ref,
-        transcribe_ref=transcribe.run_ref,
-        proofread_ref=proofread.run_ref if proofread is not None else None,
-        export_ref=exported.run_ref,
-        preprocess_summary=preprocess.summary,
-        infer_summary=inference["payload"]["summary"],
-        transcribe_summary=transcribe.summary,
-        proofread_summary=proofread.summary if proofread is not None else None,
-        export_summary=exported.summary,
-        export_files=exported.files,
-    )
+    height, width = image_bgr.shape[:2]
+    pre = preprocess_image(image_bgr, params=PreprocessParams(max_side=0))
+    report = pre.quality.to_dict()
+    framing = assess_framing(pre.grayscale)
+    report["framing_issues"] = framing
+    report["issues"] = [*report.get("issues", []), *framing]
+    report["ok"] = not report["issues"]
+    report["deskew_applied_deg"] = round(float(pre.applied_skew_deg), 4)
+    report["width"] = int(width)
+    report["height"] = int(height)
+    matrix = cv2.getRotationMatrix2D((width / 2.0, height / 2.0), float(pre.applied_skew_deg), 1.0)
+    return report, pre.grayscale, float(pre.applied_skew_deg), matrix
+
+
+def recognize_image(
+    image_bgr: np.ndarray,
+    detector: Any,
+    *,
+    conf_threshold: float = 0.25,
+    iou_threshold: float = 0.3,
+    max_detections: int = 4000,
+    row_pitch: float | None = None,
+    col_pitch: float | None = None,
+    candidate_confidence: float = CANDIDATE_CONFIDENCE,
+    layout_detector: Any | None = None,
+    use_layout: bool = True,
+) -> dict[str, Any]:
+    """对一张 BGR 图片执行完整识别并返回可序列化结果。
+
+    Args:
+        image_bgr: BGR 原图。
+        detector: 具备 ``detect(image, conf_threshold=None)`` 的凸点检测器。
+        conf_threshold: 确认凸点的置信度阈值。
+        iou_threshold: NMS 的 IoU 阈值（写入结果的参数快照）。
+        max_detections: 最多保留的候选凸点数（写入结果快照）。
+        row_pitch: 行距先验（像素）；None 或 0 表示自动估计。
+        col_pitch: 同格两点列距先验（像素）；None 或 0 表示自动估计。
+        candidate_confidence: 进入网格拟合的候选最低置信度。
+        layout_detector: 可选盲符格版面检测器；传入且模型可用时走正面版面识别，
+            未传入时自动尝试加载工作区中的版面模型，缺失则回退纯凸点网格拟合。
+        use_layout: 是否允许使用工作区中的版面模型；仅调试或纯凸点网格基准时设为 False。
+
+    Returns:
+        含 ``quality``、``preprocess``、``detection``、``lines``、``cells``、``tokens``、
+        ``outliers``、``stats``、``pinyin``、``text`` 的结果字典；图像坐标系为原图坐标。
+    """
+    from odplatform.common.errors import OdpError
+
+    if image_bgr is None or getattr(image_bgr, "size", 0) == 0:
+        raise OdpError("图片为空或无法读取")
+    quality, _deskewed_gray, angle, matrix = analyze_image_quality(image_bgr)
+    inverse = np.linalg.inv(np.vstack([matrix, [0.0, 0.0, 1.0]]))[:2, :]
+    upright = image_bgr
+    if abs(angle) >= 0.05:
+        upright = _rotate(image_bgr, angle)
+    detections = detector.detect(upright, conf_threshold=float(candidate_confidence))
+    if layout_detector is None and use_layout and layout_model_available():
+        layout_detector = get_layout_detector()
+    if layout_detector is not None:
+        cell_detections = layout_detector.detect(upright)
+        result = recognize_layout(
+            upright,
+            cell_detections,
+            detections,
+            confidence_threshold=float(conf_threshold),
+            candidate_confidence=float(candidate_confidence),
+            row_pitch_hint=float(row_pitch) if row_pitch and row_pitch > 0 else None,
+            col_pitch_hint=float(col_pitch) if col_pitch and col_pitch > 0 else None,
+        )
+    else:
+        result = recognize_dots(
+            upright,
+            detections,
+            confidence_threshold=float(conf_threshold),
+            missing_response_threshold=None,
+            candidate_confidence=float(candidate_confidence),
+            row_pitch_hint=float(row_pitch) if row_pitch and row_pitch > 0 else None,
+            col_pitch_hint=float(col_pitch) if col_pitch and col_pitch > 0 else None,
+        )
+    if abs(angle) >= 0.05:
+        _remap_boxes(result, inverse)
+    tokens = result.get("tokens", [])
+    for index, token in enumerate(tokens):
+        token["index"] = index
+        token.setdefault("selected_char", "")
+    result["quality"] = quality
+    result["preprocess"] = {
+        "width": int(image_bgr.shape[1]),
+        "height": int(image_bgr.shape[0]),
+        "skew_angle_deg": round(angle, 4),
+        "deskew_applied": bool(abs(angle) >= 0.05),
+    }
+    result["detection"] = {
+        "candidate_count": len(detections),
+        "detected_count": int(result.get("stats", {}).get("dot_count", 0)),
+        "confidence_threshold": float(conf_threshold),
+        "candidate_confidence": float(candidate_confidence),
+        "iou_threshold": float(iou_threshold),
+        "max_detections": int(max_detections),
+        "row_pitch_hint": float(row_pitch or 0.0),
+        "col_pitch_hint": float(col_pitch or 0.0),
+        "engine": (
+            f"{getattr(detector, 'engine_name', type(detector).__name__)}"
+            f"+cell_layout:{getattr(layout_detector, 'engine_name', type(layout_detector).__name__)}"
+            if layout_detector is not None
+            else getattr(detector, "engine_name", type(detector).__name__)
+        ),
+    }
+    return result
+
+
+def render_annotation(image_bgr: np.ndarray, result: dict[str, Any]) -> np.ndarray:
+    """在原图上绘制凸点框、凸点格、疑似漏检槽位与离群点，返回 BGR 标注图。"""
+    canvas = image_bgr.copy()
+    height, width = canvas.shape[:2]
+    thickness = max(1, round(min(height, width) / 900.0))
+
+    for cell in result.get("cells", []):
+        box = cell.get("cell_box")
+        if isinstance(box, list) and len(box) == 4:
+            x1, y1, x2, y2 = [round(v) for v in box]
+            suspect = cell.get("status") == "suspect_missing"
+            color = (0, 140, 255) if suspect else (60, 180, 60)
+            cv2.rectangle(canvas, (x1, y1), (x2, y2), color, thickness)
+        for slot in cell.get("slots", []):
+            slot_box = slot.get("box")
+            if not isinstance(slot_box, list) or len(slot_box) != 4:
+                continue
+            sx1, sy1, sx2, sy2 = [float(v) for v in slot_box]
+            center = (round((sx1 + sx2) / 2.0), round((sy1 + sy2) / 2.0))
+            radius = max(3, round(min(sx2 - sx1, sy2 - sy1) * 0.36))
+            status = slot.get("status")
+            if status == "detected":
+                dot_box = slot.get("dot_box") or slot_box
+                dx1, dy1, dx2, dy2 = [float(v) for v in dot_box]
+                dcenter = (round((dx1 + dx2) / 2.0), round((dy1 + dy2) / 2.0))
+                dradius = max(3, round(min(dx2 - dx1, dy2 - dy1) * 0.48))
+                cv2.circle(canvas, dcenter, dradius, (40, 40, 230), max(1, thickness))
+            elif status == "suspect_missing":
+                cv2.circle(canvas, center, radius + 2, (0, 165, 255), thickness + 1)
+                cv2.line(
+                    canvas,
+                    (center[0] - radius, center[1] - radius),
+                    (center[0] + radius, center[1] + radius),
+                    (0, 0, 255),
+                    thickness,
+                )
+                cv2.line(
+                    canvas,
+                    (center[0] - radius, center[1] + radius),
+                    (center[0] + radius, center[1] - radius),
+                    (0, 0, 255),
+                    thickness,
+                )
+
+    for outlier in result.get("outliers", []):
+        box = outlier.get("box")
+        if isinstance(box, list) and len(box) == 4:
+            x1, y1, x2, y2 = [round(v) for v in box]
+            cv2.rectangle(canvas, (x1, y1), (x2, y2), (200, 0, 200), thickness + 1)
+
+    legend = "green: cell  red circle: dot  orange X: suspected missing  magenta: outlier"
+    font_scale = max(0.35, min(width, height) / 2200.0)
+    font = cv2.FONT_HERSHEY_SIMPLEX
+    (tw, th), _ = cv2.getTextSize(legend, font, font_scale, 1)
+    cv2.rectangle(canvas, (0, 0), (min(width - 1, tw + 12), th + 12), (20, 20, 20), -1)
+    cv2.putText(canvas, legend, (6, th + 4), font, font_scale, (240, 240, 240), 1, cv2.LINE_AA)
+    return canvas

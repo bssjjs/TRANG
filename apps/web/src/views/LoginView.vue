@@ -51,40 +51,40 @@ async function submit() {
             <span class="dot on d6"></span>
           </span>
           <span class="brand-text">
-            <strong>点读</strong>
+            <strong>BRAP</strong>
             <small>盲文识别与转写</small>
           </span>
         </div>
-        <span class="story-tag">毕业设计 · 教学演示系统</span>
+        <span class="story-tag">毕业设计 · 盲文识别系统</span>
       </div>
 
       <div class="story-main">
         <p class="story-eyebrow">BRAILLE RECOGNITION &amp; TRANSCRIPTION</p>
         <h1>让每一个盲文点，<br />都被<em>准确读懂</em>。</h1>
         <p class="story-lead">
-          从一张盲文作业照片出发，完成图像预处理、盲符检测、规则转写与人工校对，
-          并把每一次批改沉淀为可回看、可统计的教学记录。
+          从一张盲文图片出发，完成图像质量检查、凸点检测、拼音转码与人工校对，
+          并把每一次识别沉淀为可回看、可导出的识别记录。
         </p>
         <ul class="story-features">
           <li>
             <span class="feature-icon"><AppIcon name="scan" :size="19" /></span>
             <div>
-              <strong>YOLO 盲符检测</strong>
-              <p>定位六点盲符所在单元格，给出类别与置信度。</p>
+              <strong>YOLO 凸点检测</strong>
+              <p>定位盲文页面中的凸点与盲符网格，输出凸点数、盲符格数与质量提醒。</p>
             </div>
           </li>
           <li>
             <span class="feature-icon"><AppIcon name="bookOpen" :size="19" /></span>
             <div>
-              <strong>规则转写 · 人工定稿</strong>
-              <p>声韵母与教材词库协同转写，疑点逐行标出，由老师校对确认。</p>
+              <strong>拼音转码 · 常用字点选</strong>
+              <p>按行输出音节拼音、数字与标点；同音常用字由人工从候选中点选确认。</p>
             </div>
           </li>
           <li>
             <span class="feature-icon"><AppIcon name="chart" :size="19" /></span>
             <div>
-              <strong>批改记录与教学统计</strong>
-              <p>区分系统识别问题与学生书写问题，支持导出与复盘。</p>
+              <strong>质量提醒与结果导出</strong>
+              <p>提示模糊、过暗、倾斜、缺边与疑似漏点，支持导出 TXT、Word 与标注图。</p>
             </div>
           </li>
         </ul>
@@ -108,13 +108,13 @@ async function submit() {
             <span class="dot on d6"></span>
           </span>
           <span class="brand-text">
-            <strong>点读</strong>
+            <strong>BRAP</strong>
             <small>盲文识别与转写</small>
           </span>
         </div>
-        <p class="eyebrow">TEACHER CONSOLE</p>
-        <h2>登录教学端</h2>
-        <p class="login-sub">使用管理员或教师账号进入工作台。</p>
+        <p class="eyebrow">BRAP CONSOLE</p>
+        <h2>登录 BRAP</h2>
+        <p class="login-sub">使用管理员或教师账号进入盲文识别工作台。</p>
 
         <div v-if="auth.loginNotice" class="form-alert form-alert-info" role="status">
           <AppIcon name="info" :size="17" />
@@ -177,7 +177,7 @@ async function submit() {
           <p>首次登录需要使用初始密码设置新密码；如忘记密码，请联系管理员重置。</p>
         </div>
       </div>
-      <p class="login-copyright">基于 YOLO 的盲文图像识别与转写系统 · 点读</p>
+      <p class="login-copyright">BRAP · 基于 YOLO 的盲文图像识别与转写系统</p>
     </section>
   </div>
 </template>

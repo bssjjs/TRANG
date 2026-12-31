@@ -29,14 +29,10 @@ const FOCUSABLE_SELECTOR = [
 ].join(',')
 
 const navItems: NavItem[] = [
-  { to: '/', label: '工作台', icon: 'dashboard' },
-  { to: '/recognize', label: '盲文识别', icon: 'scan' },
-  { to: '/assignments', label: '批改记录', icon: 'assignments' },
-  { to: '/textbooks', label: '教材与对照', icon: 'textbook' },
-  { to: '/students', label: '学生管理', icon: 'students' },
-  { to: '/statistics', label: '批改统计', icon: 'chart' },
+  { to: '/', label: '上传识别', icon: 'upload' },
+  { to: '/history', label: '历史记录', icon: 'clock' },
   { to: '/users', label: '账号管理', icon: 'users', adminOnly: true },
-  { to: '/settings', label: '模型与设置', icon: 'settings' },
+  { to: '/settings', label: '系统设置', icon: 'settings', adminOnly: true },
 ]
 
 /**
@@ -78,25 +74,24 @@ let drawerOpener: HTMLElement | null = null
 let hasScrollLock = false
 
 function isActive(to: string): boolean {
-  if (to === '/') return route.path === '/'
-  if (to === '/recognize') {
-    return route.path === '/recognize' || route.path === '/recognitions'
+  if (to === '/') return route.path === '/' || route.path === '/recognize'
+  if (to === '/history') {
+    return (
+      route.path === '/history' ||
+      route.path === '/recognitions' ||
+      route.path.startsWith('/recognitions/')
+    )
   }
   return route.path === to || route.path.startsWith(`${to}/`)
 }
 
 function pageTitle(): string {
   const path = route.path
-  if (path === '/') return '工作台'
-  if (path === '/recognize' || path === '/recognitions') return '盲文识别'
+  if (path === '/' || path === '/recognize') return '上传识别'
+  if (path === '/history' || path === '/recognitions') return '历史记录'
   if (path.startsWith('/recognitions/')) return '识别结果与校对'
-  if (path === '/assignments') return '批改记录'
-  if (path.startsWith('/assignments/')) return '作业批改'
-  if (path === '/textbooks') return '教材与对照'
-  if (path === '/students') return '学生管理'
-  if (path === '/statistics') return '批改统计'
   if (path === '/users') return '账号管理'
-  if (path === '/settings') return '模型与设置'
+  if (path === '/settings') return '系统设置'
   return '页面未找到'
 }
 
@@ -285,7 +280,7 @@ onBeforeUnmount(() => {
             <span class="dot on d6"></span>
           </span>
           <span class="brand-text">
-            <strong>点读</strong>
+            <strong>BRAP</strong>
             <small>盲文识别与转写</small>
           </span>
         </button>
@@ -301,7 +296,7 @@ onBeforeUnmount(() => {
       </div>
 
       <div class="sidebar-scroll">
-        <p class="nav-caption">教学与识别</p>
+        <p class="nav-caption">识别与系统</p>
         <nav class="nav-list" aria-label="主导航">
           <button
             v-for="item in visibleNav"
@@ -320,8 +315,8 @@ onBeforeUnmount(() => {
 
         <div class="sidebar-card">
           <span class="sidebar-card-icon"><AppIcon name="sparkles" :size="17" /></span>
-          <p><strong>让机器初读，让老师定稿。</strong></p>
-          <p class="sidebar-card-text">自动转写仍可能有同音字与漏检，请结合原图逐行校对后再批改。</p>
+          <p><strong>让 YOLO 读出凸点，由人工点选定字。</strong></p>
+          <p class="sidebar-card-text">系统只输出拼音、数字与标点，不自动确定整句汉字；常用字请从候选中点选，疑似漏点请对照原图与标注图核对。</p>
         </div>
       </div>
 
@@ -371,8 +366,8 @@ onBeforeUnmount(() => {
         <slot />
       </main>
       <footer class="app-foot">
-        <span>点读 · 基于 YOLO 的盲文图像识别与转写系统</span>
-        <span>毕业设计 · 本地教学系统</span>
+        <span>BRAP · 基于 YOLO 的盲文图像识别与转写系统</span>
+        <span>毕业设计 · 本地识别系统</span>
       </footer>
     </div>
     <ChangePasswordModal :open="passwordOpen" @close="passwordOpen = false" />

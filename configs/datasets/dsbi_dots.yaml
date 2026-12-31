@@ -1,0 +1,12 @@
+# 派生凸点数据集配置：由 `odp dots derive` 从 DSBI 盲符格标注生成。
+name: dsbi_dots
+task: detect
+split:
+  method: preset
+  preset: dsbi
+source:
+  format: dsbi_dots
+  dir: dsbi
+  missing_label: unlabeled
+classes: ["dot"]
+display_names: {dot: 凸点}

@@ -1,3 +1,6 @@
+# 说明：本文件只管理历史 63 类盲符格版面模型（models/dsbi/braille-yolo）。
+# 新选题的单类凸点模型由 `odp braille archive` 自行归档到 models/dsbi_dots/braille-dots，
+# 不读取本文件；新生产识别同时使用凸点模型和这里的 63 类辅助版面模型。
 # 模型归档配置：选优、门槛、别名。
 # source_run 留空时自动按验证集指标选优；也可指定某个训练 run_id 锁定来源。
 # 测试集不参与这里的选优；测试结果由 `odp eval run --part test` 单独回写。

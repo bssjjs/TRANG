@@ -1,4 +1,4 @@
-"""健康检查与模型运行信息接口。"""
+"""健康检查、模型信息、系统设置、操作日志与恢复默认/清空测试记录接口。"""
 
 from __future__ import annotations
 
@@ -7,9 +7,11 @@ from typing import Any
 from fastapi import APIRouter, Query, Request
 
 from odplatform import __version__
-from odplatform.web import audit, model_info
+from odplatform.web import audit, maintenance, model_info
+from odplatform.web import settings as settings_service
 from odplatform.web.deps import AdminUser, ReadyUser
-from odplatform.web.schemas import ThresholdUpdate
+from odplatform.web.errors import InvalidInputError
+from odplatform.web.schemas import ResetRequest, SettingsUpdate
 
 router = APIRouter(prefix="/api", tags=["系统"])
 
@@ -17,34 +19,43 @@ router = APIRouter(prefix="/api", tags=["系统"])
 @router.get("/health", summary="服务健康检查")
 def health() -> dict[str, Any]:
     """公开的健康检查，不要求登录。"""
-    return {"status": "ok", "service": "odplatform-web", "version": __version__}
+    return {"status": "ok", "service": "brap-web", "version": __version__}
 
 
-@router.get("/system/model", summary="当前模型与阈值信息")
-def get_model_info(
-    _user: ReadyUser,
-) -> dict[str, Any]:
-    """返回生产模型路径、验证集指标、当前阈值及可选阈值范围。"""
+@router.get("/system/model", summary="当前凸点模型与指标信息")
+def get_model_info(_user: ReadyUser) -> dict[str, Any]:
+    """返回凸点模型、导出文件状态、验证/测试/传统方法指标与当前系统参数。"""
     return model_info.model_info()
 
 
-@router.put("/system/model/threshold", summary="设置运行时置信度阈值")
-def update_model_threshold(
-    payload: ThresholdUpdate,
+@router.get("/system/settings", summary="读取系统参数")
+def get_settings(_user: ReadyUser) -> dict[str, Any]:
+    """返回置信度阈值、NMS、最大候选数与点距先验及每项说明。"""
+    values = settings_service.read_settings()
+    return {"settings": values, "schema": settings_service.describe_settings(values)}
+
+
+@router.put("/system/settings", summary="修改系统参数")
+def update_settings(
+    payload: SettingsUpdate,
     admin: AdminUser,
     request: Request,
 ) -> dict[str, Any]:
-    """管理员调整之后新识别使用的置信度阈值；传 null 恢复模型卡默认值。"""
-    result = model_info.set_threshold(payload.threshold)
+    """管理员调整新识别使用的参数；只更新请求中出现的字段。"""
+    data = payload.model_dump(exclude_unset=True)
+    if not data:
+        raise InvalidInputError("至少需要修改一项系统参数", hint="请传入需要修改的字段")
+    values = settings_service.update_settings(data)
+    changed = "、".join(f"{key}={value}" for key, value in data.items())
     audit.log_event(
-        action="system.threshold_update",
+        action="system.settings_update",
         user=admin,
         request=request,
-        target_type="model",
-        target_id="threshold",
-        detail=f"调整运行时置信度阈值：{payload.threshold}",
+        target_type="settings",
+        target_id="system",
+        detail=f"修改系统参数：{changed}",
     )
-    return result
+    return {"settings": values, "schema": settings_service.describe_settings(values)}
 
 
 @router.get("/system/logs", summary="查询操作日志")
@@ -55,5 +66,26 @@ def list_operation_logs(
     limit: int = Query(default=100, ge=1, le=500),
     offset: int = Query(default=0, ge=0),
 ) -> dict[str, Any]:
-    """管理员按动作（支持 `student.` 这样的前缀）与操作者筛选审计日志。"""
+    """管理员按动作（支持 `recognition.` 这样的前缀）与操作者筛选审计日志。"""
     return audit.list_logs(action=action, actor=actor, limit=limit, offset=offset)
+
+
+@router.post("/system/reset", summary="恢复默认参数并清空测试记录")
+def reset_system(
+    payload: ResetRequest,
+    admin: AdminUser,
+    request: Request,
+) -> dict[str, Any]:
+    """恢复默认参数、清空识别记录与上传/标注图片，保留账号与审计日志并重建示例记录。"""
+    if not payload.confirm:
+        raise InvalidInputError("需要确认后才能重置", hint="请在请求体中传入 confirm=true")
+    result = maintenance.reset_system()
+    audit.log_event(
+        action="system.reset",
+        user=admin,
+        request=request,
+        target_type="system",
+        target_id="reset",
+        detail=f"恢复默认参数并清空 {result['cleared_recognitions']} 条识别记录",
+    )
+    return result

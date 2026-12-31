@@ -1,8 +1,10 @@
-"""Web 业务数据库：SQLite 连接、表结构迁移与首次初始化。
+"""Web 业务数据库：SQLite 连接、表结构、默认设置与首次初始化。
 
-数据库、上传原图、识别中间图与导出文件都保存在受保护且不可清理的 ``var`` 区域。
-这里只放连接与迁移；业务读写分布在 web 下的各功能文件里。
+新选题只保留账号、系统设置、识别记录、操作日志与人工校对结果；
+旧版的教材、学生、作业与统计表在升级到第 4 版时删除。
 """
+
+from __future__ import annotations
 
 import logging
 import os
@@ -22,16 +24,29 @@ logger = logging.getLogger(__name__)
 
 DEFAULT_ADMIN_USERNAME = "admin"
 DEFAULT_ADMIN_PASSWORD = "Admin@12345"
+SCHEMA_VERSION = 4
+
+DEFAULT_SETTINGS: dict[str, str] = {
+    "conf_threshold": "0.25",
+    "iou_threshold": "0.30",
+    "max_detections": "2000",
+    "row_pitch": "0",
+    "col_pitch": "0",
+}
+"""新系统默认设置；``row_pitch`` / ``col_pitch`` 为 0 表示自动估计。"""
+
+_LEGACY_SETTING_KEYS = (
+    "recognition_threshold",
+    "auto_decode",
+    "auto_correction",
+    "textbooks_seeded",
+    "examples_seeded",
+)
 
 
 def utc_now() -> str:
     """返回秒级精度的 UTC ISO 时间戳（以 Z 结尾）。"""
     return datetime.now(UTC).replace(microsecond=0).isoformat().replace("+00:00", "Z")
-
-
-def today_local() -> str:
-    """返回本地日期 ``YYYY-MM-DD``。"""
-    return datetime.now().astimezone().date().isoformat()
 
 
 def database_path() -> Path:
@@ -79,8 +94,8 @@ class InitResult:
     admin_password: str | None
 
 
-SCHEMA_V1 = """
-CREATE TABLE users (
+_SCHEMA_V4 = """
+CREATE TABLE IF NOT EXISTS users (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     username TEXT NOT NULL UNIQUE COLLATE NOCASE,
     password_hash TEXT NOT NULL,
@@ -94,172 +109,86 @@ CREATE TABLE users (
     last_login_at TEXT
 );
 
-CREATE TABLE settings (
+CREATE TABLE IF NOT EXISTS settings (
     key TEXT PRIMARY KEY,
     value TEXT NOT NULL,
     updated_at TEXT NOT NULL
 );
 
-CREATE TABLE students (
+CREATE TABLE IF NOT EXISTS recognitions (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
-    name TEXT NOT NULL,
-    class_name TEXT NOT NULL DEFAULT '',
-    student_no TEXT NOT NULL DEFAULT '',
-    note TEXT NOT NULL DEFAULT '',
-    created_at TEXT NOT NULL,
-    updated_at TEXT NOT NULL,
-    UNIQUE (name, class_name)
-);
-
-CREATE TABLE textbooks (
-    id INTEGER PRIMARY KEY AUTOINCREMENT,
-    title TEXT NOT NULL,
-    description TEXT NOT NULL DEFAULT '',
-    content TEXT NOT NULL DEFAULT '',
-    is_builtin INTEGER NOT NULL DEFAULT 0 CHECK (is_builtin IN (0, 1)),
-    is_active INTEGER NOT NULL DEFAULT 1 CHECK (is_active IN (0, 1)),
-    created_by INTEGER REFERENCES users(id) ON DELETE SET NULL,
-    created_at TEXT NOT NULL,
-    updated_at TEXT NOT NULL
-);
-
-CREATE TABLE textbook_favorites (
-    user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
-    textbook_id INTEGER NOT NULL REFERENCES textbooks(id) ON DELETE CASCADE,
-    created_at TEXT NOT NULL,
-    PRIMARY KEY (user_id, textbook_id)
-);
-
-CREATE TABLE braille_reference (
-    code TEXT PRIMARY KEY,
-    mask INTEGER NOT NULL,
-    dots TEXT NOT NULL,
-    category TEXT NOT NULL,
-    meaning TEXT NOT NULL,
-    status TEXT NOT NULL,
-    note TEXT NOT NULL DEFAULT '',
-    auto_transcribe INTEGER NOT NULL DEFAULT 0 CHECK (auto_transcribe IN (0, 1))
-);
-
-CREATE TABLE recognitions (
-    id INTEGER PRIMARY KEY AUTOINCREMENT,
-    student_id INTEGER REFERENCES students(id) ON DELETE SET NULL,
+    user_id INTEGER REFERENCES users(id) ON DELETE SET NULL,
     title TEXT NOT NULL,
     original_filename TEXT NOT NULL,
     image_path TEXT NOT NULL,
     annotated_path TEXT,
-    enhanced_path TEXT,
-    binary_path TEXT,
     status TEXT NOT NULL DEFAULT 'processing'
         CHECK (status IN ('processing', 'completed', 'failed')),
-    review_status TEXT NOT NULL DEFAULT 'auto'
-        CHECK (review_status IN ('auto', 'reviewed')),
-    threshold REAL NOT NULL,
-    use_textbook INTEGER NOT NULL DEFAULT 1 CHECK (use_textbook IN (0, 1)),
-    textbook_id INTEGER REFERENCES textbooks(id) ON DELETE SET NULL,
-    note TEXT NOT NULL DEFAULT '',
-    preprocess_ref TEXT,
-    infer_ref TEXT,
-    transcribe_ref TEXT,
-    proofread_ref TEXT,
-    reviewed_ref TEXT,
+    dot_count INTEGER NOT NULL DEFAULT 0,
+    cell_count INTEGER NOT NULL DEFAULT 0,
+    line_count INTEGER NOT NULL DEFAULT 0,
+    suspected_count INTEGER NOT NULL DEFAULT 0,
+    warning_count INTEGER NOT NULL DEFAULT 0,
+    pinyin TEXT NOT NULL DEFAULT '',
+    text TEXT NOT NULL DEFAULT '',
     result_json TEXT,
     quality_json TEXT,
     error_message TEXT,
-    created_by INTEGER REFERENCES users(id) ON DELETE SET NULL,
-    updated_by INTEGER REFERENCES users(id) ON DELETE SET NULL,
+    conf_threshold REAL,
+    iou_threshold REAL,
+    max_detections INTEGER,
+    row_pitch REAL,
+    col_pitch REAL,
+    proofread INTEGER NOT NULL DEFAULT 0 CHECK (proofread IN (0, 1)),
+    proofread_at TEXT,
     created_at TEXT NOT NULL,
     updated_at TEXT NOT NULL
 );
 
-CREATE INDEX idx_recognitions_student ON recognitions(student_id);
-CREATE INDEX idx_recognitions_status ON recognitions(status);
+CREATE INDEX IF NOT EXISTS idx_recognitions_status ON recognitions(status);
+CREATE INDEX IF NOT EXISTS idx_recognitions_created ON recognitions(created_at);
 
-CREATE TABLE assignments (
+CREATE TABLE IF NOT EXISTS operation_logs (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
-    title TEXT NOT NULL,
-    student_id INTEGER NOT NULL REFERENCES students(id) ON DELETE RESTRICT,
-    assigned_date TEXT NOT NULL,
-    due_date TEXT,
-    note TEXT NOT NULL DEFAULT '',
-    created_by INTEGER REFERENCES users(id) ON DELETE SET NULL,
-    updated_by INTEGER REFERENCES users(id) ON DELETE SET NULL,
-    created_at TEXT NOT NULL,
-    updated_at TEXT NOT NULL
-);
-
-CREATE INDEX idx_assignments_student ON assignments(student_id);
-CREATE INDEX idx_assignments_date ON assignments(assigned_date);
-
-CREATE TABLE assignment_pages (
-    id INTEGER PRIMARY KEY AUTOINCREMENT,
-    assignment_id INTEGER NOT NULL REFERENCES assignments(id) ON DELETE CASCADE,
-    recognition_id INTEGER NOT NULL REFERENCES recognitions(id) ON DELETE RESTRICT,
-    position INTEGER NOT NULL DEFAULT 0,
-    created_at TEXT NOT NULL,
-    UNIQUE (assignment_id, recognition_id)
-);
-
-CREATE INDEX idx_assignment_pages_assignment ON assignment_pages(assignment_id);
-CREATE INDEX idx_assignment_pages_recognition ON assignment_pages(recognition_id);
-
-CREATE TABLE gradings (
-    assignment_id INTEGER PRIMARY KEY REFERENCES assignments(id) ON DELETE CASCADE,
-    grade TEXT CHECK (grade IN ('优秀', '良好', '合格', '待改进')),
-    score REAL CHECK (score IS NULL OR (score >= 0 AND score <= 100)),
-    comment TEXT NOT NULL DEFAULT '',
-    grading_status TEXT NOT NULL DEFAULT 'ungraded'
-        CHECK (grading_status IN ('ungraded', 'in_progress', 'graded')),
-    graded_by INTEGER REFERENCES users(id) ON DELETE SET NULL,
-    graded_at TEXT,
-    updated_at TEXT NOT NULL
-);
-
-CREATE TABLE grading_errors (
-    id INTEGER PRIMARY KEY AUTOINCREMENT,
-    assignment_id INTEGER NOT NULL REFERENCES assignments(id) ON DELETE CASCADE,
-    recognition_id INTEGER REFERENCES recognitions(id) ON DELETE SET NULL,
-    page_id INTEGER REFERENCES assignment_pages(id) ON DELETE SET NULL,
-    line_no INTEGER,
-    error_type TEXT NOT NULL CHECK (error_type IN (
-        'missed', 'misrecognized', 'transcription', 'punctuation', 'recognition_other',
-        'missing', 'extra', 'dot_error', 'wrong_char', 'student_other'
-    )),
-    expected TEXT NOT NULL DEFAULT '',
-    actual TEXT NOT NULL DEFAULT '',
-    note TEXT NOT NULL DEFAULT '',
-    created_by INTEGER REFERENCES users(id) ON DELETE SET NULL,
-    updated_by INTEGER REFERENCES users(id) ON DELETE SET NULL,
-    created_at TEXT NOT NULL,
-    updated_at TEXT NOT NULL
-);
-
-CREATE INDEX idx_grading_errors_assignment ON grading_errors(assignment_id);
-
-CREATE TABLE exports (
-    id INTEGER PRIMARY KEY AUTOINCREMENT,
-    assignment_id INTEGER REFERENCES assignments(id) ON DELETE CASCADE,
-    kind TEXT NOT NULL DEFAULT 'assignment' CHECK (kind IN ('assignment', 'stats')),
-    formats TEXT NOT NULL,
-    files TEXT NOT NULL,
-    created_by INTEGER REFERENCES users(id) ON DELETE SET NULL,
+    actor_id INTEGER,
+    actor_username TEXT NOT NULL DEFAULT '',
+    actor_role TEXT NOT NULL DEFAULT '',
+    action TEXT NOT NULL,
+    target_type TEXT NOT NULL DEFAULT '',
+    target_id TEXT NOT NULL DEFAULT '',
+    detail TEXT NOT NULL DEFAULT '',
+    ip TEXT NOT NULL DEFAULT '',
     created_at TEXT NOT NULL
 );
 
-CREATE INDEX idx_exports_assignment ON exports(assignment_id);
+CREATE INDEX IF NOT EXISTS idx_operation_logs_created ON operation_logs(created_at);
+CREATE INDEX IF NOT EXISTS idx_operation_logs_action ON operation_logs(action);
 """
 
-# 迁移 3 回填内置教材来源时使用的固定文案；按当时内置的三篇公版古诗冻结，不随后续调整变化。
-_BUILTIN_TEXTBOOK_SOURCES_V3: dict[str, str] = {
-    "静夜思（示例课文）": "公版古诗，李白《静夜思》，据《全唐诗》通行本整理，示例课文",
-    "春晓（示例课文）": "公版古诗，孟浩然《春晓》，据《全唐诗》通行本整理，示例课文",
-    "登鹳雀楼（示例课文）": "公版古诗，王之涣《登鹳雀楼》，据《全唐诗》通行本整理，示例课文",
-}
-_BUILTIN_TEXTBOOK_FALLBACK_SOURCE_V3 = "公版古诗，据《全唐诗》通行本整理，示例课文"
+_LEGACY_TABLES = (
+    "exports",
+    "grading_errors",
+    "gradings",
+    "assignment_pages",
+    "assignments",
+    "proofread_logs",
+    "textbook_favorites",
+    "textbooks",
+    "braille_reference",
+    "students",
+    "recognitions",
+    "operation_logs",
+)
+
+
+def _drop_legacy_tables(connection: sqlite3.Connection) -> None:
+    """删除旧版教材/学生/作业/统计/旧识别表；保留 users、settings 与 operation_logs。"""
+    for table in _LEGACY_TABLES:
+        connection.execute(f"DROP TABLE IF EXISTS {table}")
 
 
 def _apply_migrations(connection: sqlite3.Connection) -> None:
-    """按版本号执行尚未应用的迁移。"""
+    """按版本号执行迁移；第 4 版切换到新选题的盲文凸点识别结构。"""
     connection.execute(
         "CREATE TABLE IF NOT EXISTS schema_migrations ("
         "version INTEGER PRIMARY KEY, applied_at TEXT NOT NULL)"
@@ -267,38 +196,38 @@ def _apply_migrations(connection: sqlite3.Connection) -> None:
     applied = {
         int(row["version"]) for row in connection.execute("SELECT version FROM schema_migrations")
     }
-    if 1 not in applied:
-        connection.executescript(SCHEMA_V1)
-        connection.execute(
-            "INSERT INTO schema_migrations(version, applied_at) VALUES (?, ?)",
-            (1, utc_now()),
-        )
-    if 2 not in applied:
-        columns = {
-            str(row["name"]) for row in connection.execute("PRAGMA table_info(recognitions)")
+    if SCHEMA_VERSION not in applied:
+        existing = {
+            str(row["name"])
+            for row in connection.execute("SELECT name FROM sqlite_master WHERE type = 'table'")
         }
-        if "note" not in columns:
-            connection.execute("ALTER TABLE recognitions ADD COLUMN note TEXT NOT NULL DEFAULT ''")
-        connection.execute(
-            "INSERT INTO schema_migrations(version, applied_at) VALUES (?, ?)",
-            (2, utc_now()),
-        )
-    if 3 not in applied:
-        columns = {str(row["name"]) for row in connection.execute("PRAGMA table_info(textbooks)")}
-        if "source" not in columns:
-            connection.execute("ALTER TABLE textbooks ADD COLUMN source TEXT NOT NULL DEFAULT ''")
-        for title, source in _BUILTIN_TEXTBOOK_SOURCES_V3.items():
-            connection.execute(
-                "UPDATE textbooks SET source = ? WHERE is_builtin = 1 AND title = ? AND source = ''",
-                (source, title),
+        business_tables = existing - {"schema_migrations", "sqlite_sequence"}
+        if business_tables and "users" not in existing:
+            # 非本项目的旧数据库不应被自动覆盖。
+            raise ConfigError(
+                "数据库结构与当前项目不兼容",
+                hint="请备份后删除 var/api/app.db 再重新启动",
             )
+        if "users" not in existing:
+            _drop_legacy_tables(connection)
+            connection.executescript(_SCHEMA_V4)
+        else:
+            user_columns = {
+                str(row["name"]) for row in connection.execute("PRAGMA table_info(users)")
+            }
+            if "token_version" not in user_columns:
+                connection.execute(
+                    "ALTER TABLE users ADD COLUMN token_version INTEGER NOT NULL DEFAULT 1"
+                )
+            if "last_login_at" not in user_columns:
+                connection.execute("ALTER TABLE users ADD COLUMN last_login_at TEXT")
+            _drop_legacy_tables(connection)
+            connection.executescript(_SCHEMA_V4)
+        for key in _LEGACY_SETTING_KEYS:
+            connection.execute("DELETE FROM settings WHERE key = ?", (key,))
         connection.execute(
-            "UPDATE textbooks SET source = ? WHERE is_builtin = 1 AND source = ''",
-            (_BUILTIN_TEXTBOOK_FALLBACK_SOURCE_V3,),
-        )
-        connection.execute(
-            "INSERT INTO schema_migrations(version, applied_at) VALUES (?, ?)",
-            (3, utc_now()),
+            "INSERT OR IGNORE INTO schema_migrations(version, applied_at) VALUES (?, ?)",
+            (SCHEMA_VERSION, utc_now()),
         )
 
 
@@ -318,9 +247,8 @@ def get_setting(connection: sqlite3.Connection, key: str) -> str | None:
 
 
 def set_setting(connection: sqlite3.Connection, key: str, value: str) -> None:
-    """写入一项系统设置并立即提交。"""
+    """写入一项系统设置（不自动提交，由调用方控制事务）。"""
     _set_setting(connection, key, value)
-    connection.commit()
 
 
 def get_token_secret(connection: sqlite3.Connection) -> str:
@@ -337,7 +265,7 @@ def get_token_secret(connection: sqlite3.Connection) -> str:
 
 
 def _seed_initial_data(connection: sqlite3.Connection) -> InitResult:
-    """写入默认管理员、令牌密钥、盲文参考表与示例教材。"""
+    """写入默认管理员、令牌密钥与默认参数（不写教材和示例记录）。"""
     created = False
     username = os.environ.get("ODP_ADMIN_USERNAME", DEFAULT_ADMIN_USERNAME).strip() or "admin"
     raw_password = os.environ.get("ODP_ADMIN_PASSWORD", DEFAULT_ADMIN_PASSWORD)
@@ -346,11 +274,9 @@ def _seed_initial_data(connection: sqlite3.Connection) -> InitResult:
             "初始管理员密码必须为 8 到 72 字节",
             hint="请调整环境变量 ODP_ADMIN_PASSWORD 后重新启动",
         )
-    admin_exists = connection.execute(
-        "SELECT id FROM users WHERE role = 'admin' LIMIT 1"
-    ).fetchone()
+    admin_row = connection.execute("SELECT id FROM users WHERE role = 'admin' LIMIT 1").fetchone()
     admin_password: str | None = None
-    if admin_exists is None:
+    if admin_row is None:
         now = utc_now()
         connection.execute(
             "INSERT INTO users(username, password_hash, display_name, role, is_active, "
@@ -363,14 +289,9 @@ def _seed_initial_data(connection: sqlite3.Connection) -> InitResult:
         logger.info("已创建初始管理员账号 %s", username)
     if get_setting(connection, "api_token_secret") is None:
         _set_setting(connection, "api_token_secret", generate_secret())
-
-    # 延迟导入，避免 db 与 textbooks 之间循环引用。
-    from odplatform.web import textbooks as textbook_service
-
-    textbook_service.seed_reference(connection)
-    if get_setting(connection, "textbooks_seeded") is None:
-        textbook_service.seed_builtin_textbooks(connection)
-        _set_setting(connection, "textbooks_seeded", "1")
+    for key, value in DEFAULT_SETTINGS.items():
+        if get_setting(connection, key) is None:
+            _set_setting(connection, key, value)
     connection.commit()
     return InitResult(
         database_path=connection_path(connection),
@@ -400,14 +321,6 @@ def initialize_database(path: Path | None = None) -> InitResult:
         result = _seed_initial_data(connection)
     finally:
         connection.close()
-    if result.admin_created:
-        # 只在首次创建时把口令交给调用方（命令行输出一次），数据库里不保存明文。
-        result = InitResult(
-            database_path=target,
-            admin_created=True,
-            admin_username=result.admin_username,
-            admin_password=result.admin_password,
-        )
     return result
 
 

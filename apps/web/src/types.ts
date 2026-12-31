@@ -11,16 +11,6 @@ export interface User {
   last_login_at?: string | null
 }
 
-export interface Student {
-  id: number
-  name: string
-  class_name: string
-  student_no: string
-  note?: string
-  created_at?: string
-  updated_at?: string
-}
-
 export interface Page<T> {
   items: T[]
   total: number
@@ -28,370 +18,218 @@ export interface Page<T> {
   offset?: number
 }
 
-export interface TextbookEntry {
-  cell?: string
-  label?: string
-  braille?: string
-  pinyin?: string
-  text?: string
-  note?: string
-}
-
-export interface Textbook {
-  id: number
-  title: string
-  description: string
-  source?: string
-  content: string
-  is_builtin: boolean
-  is_active: boolean
-  created_by?: number | null
-  created_at?: string
-  updated_at?: string
-  favorite?: boolean
-}
-
-export interface ReferenceEntry {
-  code: string
-  mask: number
-  dots: string
-  category: string
-  meaning: string
-  status: string
-  note: string
-  auto_transcribe: boolean
-}
-
-export interface ReferencePayload {
-  items: ReferenceEntry[]
-  total: number
-}
-
 export type RecognitionStatus = 'processing' | 'completed' | 'failed'
-export type ReviewStatus = 'auto' | 'reviewed'
+export type TokenKind = 'syllable' | 'letter' | 'number' | 'punctuation' | 'tone' | 'unknown'
 
-export interface RecognitionStudent {
-  id: number
-  name: string
-  class_name: string
+export interface TokenCandidate {
+  char: string
+  score?: number | null
+  [key: string]: unknown
 }
 
-export type RecognitionBox = [number, number, number, number]
-
-export interface RecognitionCellBox {
-  cell: number
-  label: string
-  confidence: number | null
-  box: RecognitionBox
-}
-
-export interface SuspiciousToken {
-  text: string
-  pinyin?: string | null
-  labels: string[]
-  reasons: string[]
+export interface RecognitionToken {
+  index?: number
+  kind: TokenKind | string
+  label?: string
+  line?: number
   cells?: number[]
-  char_start?: number
-  char_end?: number
-  box?: RecognitionBox | null
-  cell_boxes?: RecognitionCellBox[]
+  pinyin?: string | null
+  tone?: number | null
+  text?: string | null
+  selected_char?: string | null
+  suspicious?: boolean
+  confidence?: number | null
+  reasons?: string[]
+  /** 实际接口通常返回 `[{char: "的"}]`，同时兼容纯字符串数组。 */
+  candidates?: Array<TokenCandidate | string> | null
+  [key: string]: unknown
+}
+
+export interface RecognitionQuality {
+  ok?: boolean
+  issues?: string[]
+  framing_issues?: string[]
+  skew_angle_deg?: number | null
+  deskew_applied_deg?: number | null
+  width?: number | null
+  height?: number | null
+  [key: string]: unknown
+}
+
+export interface RecognitionSlot {
+  slot: number
+  present?: boolean
+  status?: string
+  confidence?: number | null
+  sources?: string[]
+  [key: string]: unknown
+}
+
+export interface RecognitionCell {
+  line?: number
+  column?: number
+  cell_index?: number
+  label?: string
+  mask?: number
+  confidence?: number | null
+  status?: string
+  suspicious?: boolean
+  /** 后端当前字段为 `suspected_slots`，接口约定里也可能叫 `suspected_missing_slots`。 */
+  suspected_slots?: number[]
+  suspected_missing_slots?: number[]
+  suspicion_sources?: Record<string, string> | string[]
+  reasons?: string[]
+  slots?: RecognitionSlot[]
+  [key: string]: unknown
 }
 
 export interface RecognitionLine {
-  line: number
-  text: string
-  original: string
-  suspicious: boolean
-  suspicious_tokens: SuspiciousToken[]
-  changed: boolean
-  boxes: RecognitionCellBox[]
-  line_box: RecognitionBox | null
+  line?: number
+  suspicious_missing?: Array<number | string>
+  [key: string]: unknown
 }
 
 export interface RecognitionStats {
-  line_count: number
-  suspicious_lines: number
-  suspicious_tokens: number
-  changed_lines: number
-  char_count: number
+  dot_count?: number
+  cell_count?: number
+  line_count?: number
+  suspected_missing_slots?: number
+  suspected_missing_cells?: number
+  outliers?: number
+  low_confidence_dots?: number
+  duplicate_dots?: number
+  [key: string]: unknown
 }
 
-export interface RecognitionSummary {
+export interface RecognitionResult {
+  tokens?: RecognitionToken[]
+  lines?: RecognitionLine[]
+  cells?: RecognitionCell[]
+  stats?: RecognitionStats
+  pinyin?: string
+  text?: string
+  decode_error?: string
+  [key: string]: unknown
+}
+
+export interface RecognitionRecord {
   id: number
+  user_id?: number
   title: string
-  original_filename: string
-  status: RecognitionStatus
-  review_status: ReviewStatus
-  student: RecognitionStudent | null
-  threshold: number
-  use_textbook: boolean
-  textbook_id: number | null
-  summary: RecognitionStats
-  images: {
-    original: string | null
-    annotated: string | null
-  }
+  original_filename?: string
+  status: RecognitionStatus | string
+  proofread?: boolean
+  review_status?: string
+  dot_count?: number
+  cell_count?: number
+  line_count?: number
+  suspected_count?: number
+  warning_count?: number
+  pinyin?: string
+  text?: string
+  image_url?: string | null
+  annotated_url?: string | null
+  image_path?: string | null
+  annotated_path?: string | null
+  quality?: RecognitionQuality | null
+  result?: RecognitionResult | null
   error_message?: string | null
-  created_at: string
-  updated_at?: string
-}
-
-export interface RecognitionDetail extends Omit<RecognitionSummary, 'images'> {
-  original_filename: string
-  note: string
-  error_message: string | null
-  width?: number | null
-  height?: number | null
-  quality: Record<string, unknown>
-  runs: {
-    preprocess?: string | null
-    infer?: string | null
-    transcribe?: string | null
-    proofread?: string | null
-    reviewed?: string | null
-  }
-  images: {
-    original: string | null
-    annotated: string | null
-    enhanced: string | null
-    binary: string | null
-  }
-  lines: RecognitionLine[]
-  summary: RecognitionStats
-  created_by: { id: number; display_name: string }
-  created_at: string
-  updated_at: string
+  created_at?: string
+  updated_at?: string | null
+  proofread_at?: string | null
+  conf_threshold?: number | null
+  iou_threshold?: number | null
+  max_detections?: number | null
+  row_pitch?: number | null
+  col_pitch?: number | null
+  [key: string]: unknown
 }
 
 export interface RecognitionListPayload {
-  items: RecognitionSummary[]
+  items: RecognitionRecord[]
   total: number
   limit: number
   offset: number
 }
 
-export interface ModelInfo {
-  model: string
-  dataset?: string
-  model_dir?: string
-  num_classes?: number
-  created_at?: string
-  source_run?: string
-  aliases?: string[]
-  note?: string
-  threshold: {
-    selected?: number | string | null
-    effective: number | string | null
-    override?: number | null
-    is_overridden?: boolean
-    criterion?: string
-    iou?: number
-    selected_metrics?: Record<string, number | null>
-    fallback?: unknown
-  }
-  val?: {
-    metrics?: Record<string, number | null>
-    source?: string
-    [key: string]: unknown
-  }
-  test?: {
-    run_id?: string | null
-    evaluated_at?: string | null
-    threshold?: number | null
-    iou_threshold?: number | null
-    nms_iou?: number | null
-    metrics?: Record<string, number | null>
-    overall?: Record<string, number | null>
-    predictions?: number | null
-    note?: string
-    [key: string]: unknown
-  } | null
-  onnx?: { path?: string | null; input?: unknown; opset?: number | null }
-  classes?: string[]
-  [key: string]: unknown
+export interface TokenEdit {
+  index: number
+  pinyin?: string
+  text?: string
+  selected_char?: string
 }
 
-export type GradingStatus = 'ungraded' | 'in_progress' | 'graded'
-
-export interface Grading {
-  grading_status: GradingStatus
-  grade: string | null
-  score: number | null
-  comment: string
-  graded_by?: { id: number; display_name: string } | null
-  graded_at?: string | null
-}
-
-export interface ErrorTypeGroup {
-  code: string
-  label: string
-}
-
-export interface ErrorMeta {
-  error_type_groups: Record<string, ErrorTypeGroup[]>
-  grades: string[]
-  grading_statuses: GradingStatus[]
-  [key: string]: unknown
-}
-
-export interface GradingError {
-  id: number
-  assignment_id: number
-  recognition_id?: number | null
-  recognition_title?: string | null
-  page_id?: number | null
-  line_no?: number | null
-  error_type: string
-  error_label: string
-  category: string
-  expected: string
-  actual: string
-  note?: string
-  created_by?: number | null
-  updated_by?: number | null
-  created_at?: string
-  updated_at?: string
-}
-
-export interface AssignmentStudent {
-  id: number
-  name: string
-  class_name: string
-  student_no?: string
-}
-
-export interface AssignmentPage {
-  id: number
-  page_id?: number | null
-  position?: number
+export interface RecognitionUpdatePayload {
+  token_edits: TokenEdit[]
   title?: string
-  original_filename?: string
-  recognition_id?: number
-  status?: string
-  review_status?: string
-  student_mismatch?: boolean
-  student?: { id: number; name: string; class_name: string } | null
-  images?: { original: string | null; annotated: string | null }
-  summary?: { line_count?: number; suspicious_lines?: number; changed_lines?: number; [key: string]: unknown }
-  lines?: RecognitionLine[]
+  mark_proofread?: boolean
+}
+
+export interface ModelInfo {
+  model_name?: string
+  model_ready?: boolean
+  engine?: string
+  classes?: string[] | string
+  metrics?: {
+    val?: unknown
+    test?: unknown
+    traditional?: unknown
+    [key: string]: unknown
+  }
+  training?: unknown
+  notes?: string
+  card_error?: string | null
+  dataset?: string
+  model?: string
+  model_dir?: string
+  onnx_ready?: boolean
+  weights_ready?: boolean
+  input_size?: number
+  task?: string
   [key: string]: unknown
 }
 
-export interface AssignmentSummary {
+export interface SettingSchemaItem {
+  key: string
+  label: string
+  description: string
+  value: number
+  default: number
+  min: number
+  max: number
+  type: 'float' | 'int' | string
+}
+
+export interface SettingsPayload {
+  settings: Record<string, number>
+  schema: SettingSchemaItem[]
+}
+
+export interface OperationLog {
   id: number
-  title: string
-  student: AssignmentStudent
-  assigned_date: string
-  due_date: string | null
-  note?: string
-  page_count: number
-  error_count?: number
-  grading: Grading
-  summary?: {
-    page_count?: number
-    reviewed_pages?: number
-    error_count?: number
-    system_errors?: number
-    student_errors?: number
-    error_counts_by_type?: Record<string, number>
-  }
-  created_by?: number | { id: number; display_name: string } | null
-  created_at: string
-  updated_at?: string
-  [key: string]: unknown
-}
-
-export interface AssignmentDetail extends AssignmentSummary {
-  pages: AssignmentPage[]
-  errors: GradingError[]
-  summary: {
-    page_count: number
-    reviewed_pages?: number
-    error_count: number
-    system_errors?: number
-    student_errors?: number
-    error_counts_by_type?: Record<string, number>
-  }
-}
-
-export interface ExportFile {
-  format: string
-  filename: string
-  size: number
-  mime?: string
-  path?: string
-  download_url?: string
-}
-
-export interface ExportRecord {
-  id: number
-  assignment_id?: number
-  kind?: string
-  formats?: string[]
-  files: ExportFile[]
-  created_by?: { id: number; display_name: string } | number | null
+  actor_id?: number | null
+  actor_username?: string
+  actor_role?: string
+  action: string
+  target_type?: string
+  target_id?: string | number
+  detail?: string
+  ip?: string
   created_at?: string
-  [key: string]: unknown
 }
 
-export interface StatisticsSummary {
-  assignment_count: number
-  graded_count: number
-  average_score: number | null
-  page_count: number
-  reviewed_page_count: number
-  student_count?: number
-  error_count?: number
-  [key: string]: number | string | null | undefined
+export interface OperationLogList {
+  items: OperationLog[]
+  total: number
+  limit: number
+  offset: number
 }
 
-export interface Statistics {
-  filters?: Record<string, unknown>
-  summary: StatisticsSummary
-  error_types: { code: string; label: string; category?: string; count: number }[]
-  by_class: {
-    class_name: string
-    assignment_count: number
-    graded_count: number
-    average_score: number | null
-    error_count: number
-    system_errors: number
-    student_errors: number
-  }[]
-  by_student: {
-    student_id: number
-    name: string
-    class_name: string
-    assignment_count: number
-    graded_count: number
-    average_score: number | null
-    error_count: number
-    system_errors: number
-    student_errors: number
-  }[]
-  assignments: {
-    id: number
-    title: string
-    student: AssignmentStudent
-    assigned_date: string
-    due_date: string | null
-    page_count: number
-    reviewed_pages: number
-    error_count: number
-    grade: string | null
-    score: number | null
-    grading_status: GradingStatus
-    graded_at: string | null
-  }[]
-}
-
-export interface UploadErrorDetail {
-  quality?: Record<string, unknown>
-}
-
-export interface QualityReport {
-  ok?: boolean
-  issues?: string[]
-  metrics?: Record<string, number | string | null>
+export interface ResetResult {
+  reset?: boolean
+  cleared_recognitions?: number
+  removed_record_dirs?: number
+  settings?: Record<string, number>
+  examples_created?: number
   [key: string]: unknown
 }
