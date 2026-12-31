@@ -1,5 +1,7 @@
 # 模型选优、归档与测试集评估设计
 
+> **历史文档（2026-12-31 已由新选题取代）**：本文描述旧 63 类盲符格模型的 `odp model` / `odp eval` 流程。新单类凸点模型的训练、`odp braille eval` 同口径对比、`odp braille archive` 归档与 ONNX 导出见根目录 `README.md` 和 `docs/progress.md`。
+
 本文记录阶段 2 第 3–5 步的落地口径：训练运行如何比较、模型如何归档、置信度阈值如何选、测试集为什么只能评估一次，以及 ONNX 导出与模型卡包含哪些内容。实现位于 `odplatform.model`、`odplatform.eval` 与 `odplatform.cli` 的 `model` / `eval` 子命令。
 
 ## 1. 原则
