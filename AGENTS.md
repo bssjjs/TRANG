@@ -1,4 +1,4 @@
-# AGENTS.md：ODPlatform 开发规则
+# AGENTS.md：BRAP 开发规则
 
 本文件写给在这个仓库里工作的所有人，包括 AI 编程助手（Claude Code、Codex、Cursor 等）。
 AI 助手开始工作前会读取本文件，所以规则要写得具体、可执行，并说明理由。
@@ -6,8 +6,8 @@ AI 助手开始工作前会读取本文件，所以规则要写得具体、可�
 
 ## 1. 项目概况
 
-- ODPlatform 是通用视觉平台，第一个任务是目标检测。
-- 项目名、包名 `odplatform`，代码在 `src/odplatform/`，测试在 `tests/`。
+- BRAP（原 ODPlatform）是基于 YOLO 的盲文图像识别与转写系统，当前项目目录为 `BRAP/`，沿用原 ODPlatform 通用视觉平台的工程架构与规则。
+- 内部包名仍为 `odplatform`（为兼容既有导入、测试与脚本保持不变），代码在 `src/odplatform/`，命令入口为 `odp`，测试在 `tests/`。
 - 每个阶段的任务需求在 `docs/requirements/`，重要设计决定在 `docs/adr/`。动手前先读对应的需求文档。
 
 ## 2. 环境与命令：只用 uv

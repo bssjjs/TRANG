@@ -330,7 +330,7 @@ const thresholdFallback = computed<boolean>(() => Boolean(threshold.value.fallba
 const healthOk = computed<boolean>(() => health.value?.status === 'ok')
 const versionLabel = computed<string>(() => {
   const version = formatText(health.value?.version, '')
-  return version ? `ODPlatform v${version}` : '版本信息暂未获取'
+  return version ? `BRAP v${version}` : '版本信息暂未获取'
 })
 
 const accountName = computed<string>(() => auth.user?.display_name || auth.user?.username || '未登录')

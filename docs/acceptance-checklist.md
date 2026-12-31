@@ -1,12 +1,12 @@
 # 验收清单：基于 YOLO 的盲文图像识别与转写系统
 
-> 适用项目：ODPlatform 阶段 7 收尾版本（2026-12-30；2026-12-31 完成最终人工验收）。本清单面向**最终人工验收**：逐项在桌面浏览器和手机浏览器上操作真实系统，记录结果；自动化测试与隔离演示脚本只能证明程序行为，不能替代人工验收。
+> 适用项目：BRAP（原 ODPlatform）阶段 7 收尾版本（2026-12-30；2026-12-31 完成最终人工验收）。本清单面向**最终人工验收**：逐项在桌面浏览器和手机浏览器上操作真实系统，记录结果；自动化测试与隔离演示脚本只能证明程序行为，不能替代人工验收。
 >
 > 对应 `项目流程.md` 阶段 7 的四件事：① README 与一键启动；② 项目文档与验收清单；③ 从零启动验证、全量检查与提交、原始数据未改动核对；④ 最终人工验收与问题记录。②③ 的自动化部分已完成并可复现；④ 已于 2026-12-31 完成，用户确认电脑端与手机端均可正常使用，记录见 §6。
 
 ## 1. 验收前准备（约 5 分钟）
 
-1. 确认环境：Windows 10/11、已安装 `uv`、Node.js 20+ 与 npm；项目目录 `ODPlatform/` 位于本机，真实模型权重 `models/dsbi/braille-yolo/model.onnx` 仍在（10.9 MB，随工作区保留、不入 git）。`configs/models.yaml` 与 `apps/web/dist/` 保留。**不要删除 `var/`**（业务数据库、上传原图、导出文件都在里面）。
+1. 确认环境：Windows 10/11、已安装 `uv`、Node.js 20+ 与 npm；项目目录 `BRAP/` 位于本机，真实模型权重 `models/dsbi/braille-yolo/model.onnx` 仍在（10.9 MB，随工作区保留、不入 git）。`configs/models.yaml` 与 `apps/web/dist/` 保留。**不要删除 `var/`**（业务数据库、上传原图、导出文件都在里面）。
 2. 首次启动（二选一）：
    - **一键启动（推荐演示）**：双击仓库根目录 `start_web.cmd`；或在 PowerShell 中执行 `.\scripts\start_web.ps1`。脚本会自动检查 `.venv`（缺失时执行 `uv sync`）与前端构建产物（缺失时自动 `npm install` + `npm run build`），然后以 `0.0.0.0:8000` 启动服务，在窗口中打印本机地址、局域网地址与默认账号说明；停止服务按 `Ctrl+C` 或关闭窗口。
    - **手动启动**：`uv sync` → `cd apps/web && npm install && npm run build` → 回到仓库根目录执行 `uv run odp web serve --host 0.0.0.0 --port 8000`。
@@ -62,7 +62,7 @@
 
 ## 4. 自动化验证（交付前已执行，验收时可复现）
 
-以下命令均在 `ODPlatform/` 根目录执行（环境已同步时可加 `--no-sync`）：
+以下命令均在 `BRAP/` 根目录执行（环境已同步时可加 `--no-sync`）：
 
 ```powershell
 uv run --no-sync ruff format --check

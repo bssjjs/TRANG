@@ -135,7 +135,7 @@ uv run odp braille export dsbi/reviewed/20261229-221003-b785 --formats txt,docx,
 - 转写运行目录 `runs/<数据集>/transcribe/<运行编号>/`：`transcribe.json`（逐图行文本、盲符数、行数、未知点位、可疑数、算法说明）、`transcription.txt`、`report.md`（方法、限制、逐图文本、可疑位置及原因）、`config.yaml`、`run.json`、`run.log`。
 - 校对模板运行目录 `runs/<数据集>/proofread/<运行编号>/`：`proofread.json`（逐图 `original_text`、`lines[]` 可编辑 `text` 与只读结构字段、`suspicious`、图片 `notes`、校对说明）、`proofread.md`、`report.md`、`run.json`、`config.yaml`、`run.log`；`proofread apply` 校验图片/行结构后写入 `runs/<数据集>/reviewed/<运行编号>/`，含 `reviewed.json`、`corrected.txt`、`report.md` 与修改记录 `changes`。
 - 导出运行目录 `runs/<数据集>/export/<运行编号>/`：按 `--formats` 生成 `transcription.txt`、`transcription.docx`、`annotated/`（从推理运行 `link_or_copy` 标注图），以及 `export.json`（`status=unreviewed|reviewed`、`source_stage=transcribe|proofread|reviewed`、来源引用、产物、修改与备注）、`report.md`。
-- 流水线本身不创建运行目录（ODPlatform 的运行不能嵌套，各阶段各自通过 `start_run` 记录）；`odp braille pipeline` 在标准输出依次打印预处理/推理/转写/校对/导出运行引用与导出路径，任一阶段失败时已完成阶段保留并以错误退出。导出默认 `txt,docx,images`，也可 `--formats` 自选；`--no-proofread` 时跳过校对模板，直接导出自动转写稿。
+- 流水线本身不创建运行目录（BRAP 的运行不能嵌套，各阶段各自通过 `start_run` 记录）；`odp braille pipeline` 在标准输出依次打印预处理/推理/转写/校对/导出运行引用与导出路径，任一阶段失败时已完成阶段保留并以错误退出。导出默认 `txt,docx,images`，也可 `--formats` 自选；`--no-proofread` 时跳过校对模板，直接导出自动转写稿。
 - 图像输出经 `atomic_write_bytes` 原子写入；所有运行均走 `start_run`，不会写真实工作区以外的路径。
 
 ## 7. 验证记录与已知限制（如实）

@@ -19,7 +19,7 @@
 
 ### 0.1 迁移
 
-- 项目目录：`D:\TRANG\ODPlatform`（已从 `D:\TRANG\毕设需要\ODPlatform` 移出；原路径已不存在）。
+- 项目目录：`D:\TRANG\BRAP`（2026-12-31 由 `D:\TRANG\ODPlatform` 更名；更早从 `D:\TRANG\毕设需要\ODPlatform` 移出；原路径已不存在）。
 - 原始数据仍留在 `D:\TRANG\毕设需要\DSBI-master\DSBI-master` 和 `D:\TRANG\毕设需要\AngelinaDataset-master\AngelinaDataset-master`，未移动、未修改。
 - 旧仓库完整备份（仓库外）：`D:\TRANG\_备份\odplatform-before-reset-20261228-164208\`
   - `odplatform-original.bundle`：263,823 字节，包含 57 个 refs；`git bundle verify` 通过，记录完整历史。
@@ -35,7 +35,7 @@
 
 ### 0.2 新 git 仓库
 
-- 已删除旧仓库 `.git`（原件在备份 `removed/old-git` 与压缩包中），在 `D:\TRANG\ODPlatform` 重新 `git init -b main`。
+- 已删除旧仓库 `.git`（原件在备份 `removed/old-git` 与压缩包中），在 `D:\TRANG\ODPlatform`（现 `D:\TRANG\BRAP`）重新 `git init -b main`。
 - 分支：`main`；首次提交：`chore: 初始化盲文识别与转写项目基线`。
 - 新仓库历史从阶段 0 开始，不包含任何旧课程提交；提交哈希可用 `git log --oneline` 查看。
 
@@ -292,7 +292,7 @@ uv run odp data split angelina   → runs/angelina/data/20261229-113451-8411/
   - 最终指标：`best/*`（最佳轮）、`val/*`（最佳权重复验）、`class/bNN/{precision,recall,f1,ap50,ap50_95}`（63 类）与 `summary/*`（轮数、best_epoch、显存、耗时）。
   - artifacts：`metrics.json`、`config.yaml`、`yolo/results.csv`、全部训练/验证曲线图（保留 `yolo/`、`val/` 目录结构）与 `best.pt`；不上传 `last.pt`。
   - 互引：`metrics.json.mlflow` 与 `run.json.summary.mlflow` 写入 `status`、`experiment`、`run_id`、`run_name`、`tracking_uri`、`artifact_location`（失败时还有 `error`）；关闭追踪时写 `{"status": "disabled"}`。
-- 存储与降级：默认使用工作区根目录的 `mlflow.db`（SQLite）与 `mlruns/`（显式 `file:///D:/TRANG/ODPlatform/mlruns` 作为实验 artifact location）；如设置环境变量 `MLFLOW_TRACKING_URI`（如 `http://127.0.0.1:5000`）则优先写入该服务。MLflow 初始化、逐轮或最终记录失败时只写 warning，`mlflow.status` 记 `failed` 并保留错误摘要，训练与 `metrics.json`/`run.json` 主记录仍成功。
+- 存储与降级：默认使用工作区根目录的 `mlflow.db`（SQLite）与 `mlruns/`（显式 `file:///D:/TRANG/BRAP/mlruns` 作为实验 artifact location；2026-12-31 更名前产生的历史运行记录中仍保留旧路径 `D:/TRANG/ODPlatform`，作为历史审计原样不改）；如设置环境变量 `MLFLOW_TRACKING_URI`（如 `http://127.0.0.1:5000`）则优先写入该服务。MLflow 初始化、逐轮或最终记录失败时只写 warning，`mlflow.status` 记 `failed` 并保留错误摘要，训练与 `metrics.json`/`run.json` 主记录仍成功。
 - 本地服务与查看：从工作区根目录运行 `uv run mlflow server --host 127.0.0.1 --port 5000 --backend-store-uri sqlite:///mlflow.db`，浏览器打开 `http://127.0.0.1:5000/`，选择实验 `braille-detection`。本轮服务已在运行，`/health` 返回 `OK`，`/` 返回 200。
 - 历史运行回填：一次性脚本 `D:\TRANG\_备份\backfill_mlflow.py`（保留在备份目录，不属于仓库）把此前全部 7 次训练按原起止时间、配置、逐轮指标、最终/逐类指标与关键产物回填；并同步更新 `runs/` 下对应 `metrics.json`、`run.json` 的 `mlflow` 段，MLflow 中也上传了更新后的这两个文件。失败运行按 `FAILED` 回填，保留 `odp.error` 标签、32 轮逐轮指标、曲线与 `best.pt`，不计入对比。
 

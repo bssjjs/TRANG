@@ -16,14 +16,14 @@
 └───────────────┬───────────────────────────┬──────────────────┘
                 │ 调用 Python 功能模块         │ 读写
 ┌───────────────▼─────────────────┐  ┌───────▼──────────────────┐
-│ ODPlatform 功能模块（src/odplatform）│  │ 数据与产物                  │
+│ BRAP 功能模块（src/odplatform）      │  │ 数据与产物                  │
 │ common / reset / data / train / model│  │ data/raw（原始数据，不提交）  │
 │ / eval / infer / braille / web       │  │ data/processed / runs / var │
 │ 规划：data.prepare / checks 注册表等  │  │ （运行产物与数据库，不提交）  │
 └───────────────────────────────────┘
 ```
 
-- 继续使用 ODPlatform 的分层：`cli → 功能模块 → common`；`web` 与 `braille`/`infer` 平级，可互相调用业务服务，不依赖 `cli`。新增模块继续遵守 AGENTS.md 中的路径、Registry、统一表示、运行记录与测试约定（注意：当前 `web` 为面向本毕设的业务层，部分写入通过 `web.db`/`common.fileio` 完成，未沿用 Registry/运行目录约定）。
+- 沿用原 ODPlatform 平台的分层：`cli → 功能模块 → common`；`web` 与 `braille`/`infer` 平级，可互相调用业务服务，不依赖 `cli`。新增模块继续遵守 AGENTS.md 中的路径、Registry、统一表示、运行记录与测试约定（注意：当前 `web` 为面向本毕设的业务层，部分写入通过 `web.db`/`common.fileio` 完成，未沿用 Registry/运行目录约定）。
 - 训练/评估/推理继续产出可追溯的模型说明（架构、类别、数据版本、指标、权重校验、阈值、导出记录）；Web 只调用这些真实产物，不另写一套假检测逻辑。
 - 模型训练与在线推理使用同一套类别顺序（b01–b63）和阈值来源；Web 上的模型信息/阈值页展示真实记录。
 

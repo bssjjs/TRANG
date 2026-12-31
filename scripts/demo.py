@@ -923,7 +923,7 @@ def render_report(state: DemoState, image: Path, home: Path, port: int, skip_rer
             "## 复现命令",
             "",
             "```powershell",
-            "cd D:\\TRANG\\ODPlatform",
+            "cd D:\\TRANG\\BRAP",
             "uv run python scripts/demo.py",
             "```",
             "",
@@ -937,7 +937,7 @@ def render_report(state: DemoState, image: Path, home: Path, port: int, skip_rer
 def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     """解析命令行参数。"""
     parser = argparse.ArgumentParser(
-        description="阶段六可重复演示：启动隔离 ODPlatform 服务，通过真实 HTTP 接口走通识别→校对→作业→批改→统计→导出全流程。"
+        description="阶段六可重复演示：启动隔离 BRAP 服务，通过真实 HTTP 接口走通识别→校对→作业→批改→统计→导出全流程。"
     )
     parser.add_argument(
         "--home", default=None, help="演示工作区目录（必须不存在或为空；默认在系统临时目录新建）"

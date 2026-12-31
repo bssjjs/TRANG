@@ -1,12 +1,12 @@
 # =====================================================================
-# ODPlatform 项目配置（PEP 621 标准格式）
+# BRAP 项目配置（PEP 621 标准格式；目录名为 BRAP，内部包名保留 odplatform）
 # 依赖列表不要手改：用 uv add / uv remove，它会同时更新 uv.lock。
 # =====================================================================
 
 [project]
-name = "odplatform"     # 项目名：安装，发布和代码里 import 都用它
+name = "odplatform"     # 内部包名：安装、发布和代码里 import 都用它（项目目录为 BRAP）
 version = "0.2.0"       # 版本号只写道这里，代码通过importlib.metadata读取
-description = "ODPlatform: 通用的视觉平台(目标检测优先)"
+description = "BRAP: 基于 YOLO 的盲文图像识别与转写系统"
 readme = "README.md"
 authors = [
     { name = "Azurekite", email = "sx12101184@qq.com" }

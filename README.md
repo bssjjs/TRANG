@@ -1,5 +1,7 @@
 # 基于 YOLO 的盲文图像识别与转写系统
 
+> **项目目录：`BRAP/`**（2026-12-31 由 `ODPlatform/` 更名）。内部 Python 包名 `odplatform` 与命令 `odp` 为兼容既有环境、导入和脚本保持不变；下文出现的“ODPlatform 平台”指依托的原平台底座或历史备份名。
+
 面向盲校教师、盲文教育工作者和盲文资料整理人员的盲文识别、转写、校对与作业批改系统。项目在 ODPlatform 通用视觉平台的基础上扩展：用 YOLO 检测盲文盲符（2×3 点阵单元格），结合现行盲文规则、中文候选与人工校对，完成“拍照/上传 → 图像预处理 → 盲符检测 → 盲文转写 → 中文校对 → 作业批改 → 统计导出”的完整流程。
 
 > **当前状态：阶段 0–7 全部完成（2026-12-30），并通过最终人工验收（2026-12-31：用户确认电脑端与手机端均可正常使用）。** 阶段 0–5 全部完成；阶段 6 的隔离演示脚本实测 24/24 项通过，审计补丁与实验已按主题提交；阶段 7 已补齐一键启动脚本、[验收清单](docs/acceptance-checklist.md)并同步全部文档口径，[验收记录](docs/acceptance-checklist.md) §6 已补记人工验收结果。已完成 DSBI/Angelina 数据接入、划分与复检（DSBI 90 组同图异标、145 个错误；Angelina 236 项多余文件；原始数据与官方划分未改动，详见 [docs/experiments/data-analysis.md](docs/experiments/data-analysis.md)）。阶段 2 完成 YOLO11n/YOLO26n 对照、Angelina 辅助训练与 MLflow 9 个 run：生产模型 `braille-yolo` 验证集 mAP50 0.4922 / mAP50-95 0.3591，独立测试集 mAP50 0.4682 / mAP50-95 0.3405，阈值 0.15 下 P=0.4743、R=0.8971、F1=0.6206；基线对照 `braille-yolo-baseline` 同一测试集 mAP50 0.4378 / mAP50-95 0.2958。**正式 DSBI 测试集已被生产模型与基线模型各评估一次、累计两次，现已冻结**；`eval run` 的“同一模型只评估一次”代码保护仍然有效。阶段 3–5 提供推理、预处理、规则转写、人工校对、TXT/Word/标注图导出与响应式 Web 八项功能（管理员/教师 RBAC、多页作业批改、63 条对照表、统计导出、模型展示与阈值设置）。2026-12-30 审计补丁新增跨样本重复图/同图异标质检、空白与严重缺边预检、操作日志、学生建档日期筛选、作业日期与错点行号校验、分数十进制 half-up 舍入等，均已提交。最新验证：`pytest` **873 passed / 3 skipped**、ruff 通过、前端 Vitest **12 文件 67 项通过**、`npm run build` 通过、隔离演示 **24/24**。真实端到端文本质量受上游误检限制，必须人工校对；外部 3 页 CER 58.7% 仅作探索性诊断，合成基准端到端 CER 180.29%、完美检测上限 14.60%。完整进度、真实运行、限制与复现入口见 [docs/progress.md](docs/progress.md) 与 [docs/acceptance-checklist.md](docs/acceptance-checklist.md)。
@@ -169,7 +171,7 @@ npm test
 ## 目录结构
 
 ```text
-ODPlatform/
+BRAP/
 ├─ src/odplatform/       # Python 代码：common、reset、data、train、model、eval、infer、braille、web、cli
 ├─ tests/                # 自动化测试（与源码对应，不打真实工作区）
 ├─ docs/                 # 需求、设计、阶段进度、实验分析与验收清单
