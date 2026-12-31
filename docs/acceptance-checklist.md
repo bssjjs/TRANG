@@ -6,7 +6,7 @@
 
 ## 1. 验收前准备（约 5 分钟）
 
-1. 确认环境：Windows 10/11、已安装 `uv`、Node.js 20+ 与 npm；项目目录 `BRAP/` 位于本机，真实模型权重 `models/dsbi/braille-yolo/model.onnx` 仍在（10.9 MB，随工作区保留、不入 git）。`configs/models.yaml` 与 `apps/web/dist/` 保留。**不要删除 `var/`**（业务数据库、上传原图、导出文件都在里面）。
+1. 确认环境：Windows 10/11、已安装 `uv`、Node.js 20+ 与 npm；项目目录 `BRAP/` 位于本机，真实模型权重 `models/dsbi/braille-yolo/`（`model.pt` 约 5.6 MB、`model.onnx` 约 10.9 MB 及模型卡、阈值、测试报告等）已随仓库提交，git clone 后即存在。`configs/models.yaml` 与 `apps/web/dist/` 保留。**不要删除 `var/`**（业务数据库、上传原图、导出文件都在里面）。
 2. 首次启动（二选一）：
    - **一键启动（推荐演示）**：双击仓库根目录 `start_web.cmd`；或在 PowerShell 中执行 `.\scripts\start_web.ps1`。脚本会自动检查 `.venv`（缺失时执行 `uv sync`）与前端构建产物（缺失时自动 `npm install` + `npm run build`），然后以 `0.0.0.0:8000` 启动服务，在窗口中打印本机地址、局域网地址与默认账号说明；停止服务按 `Ctrl+C` 或关闭窗口。
    - **手动启动**：`uv sync` → `cd apps/web && npm install && npm run build` → 回到仓库根目录执行 `uv run odp web serve --host 0.0.0.0 --port 8000`。

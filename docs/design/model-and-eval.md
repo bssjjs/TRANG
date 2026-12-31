@@ -62,7 +62,7 @@
 ## 7. 阶段 2 落地结果（2026-12-29）
 
 - `odp model compare`：8 次成功训练参与排名（失败基线不计入），规则 mAP50-95 → mAP50 → recall → precision；冠军为 YOLO11n 1024 + Angelina train 辅助训练（`20261229-171922-5823`，val mAP50 0.4922 / mAP50-95 0.3591 / R 0.9109），其次为 YOLO11n 300 轮基线（0.4547 / 0.3346 / 0.8276），YOLO26n 对照为（0.4216 / 0.3063 / 0.7258）。完整表见 `models/dsbi/comparison.md` 与 [progress.md](../progress.md) 2.7 节。
-- 生产模型：`models/dsbi/braille-yolo/`（别名 `production` / `latest`），来源 MLflow run `0a07c50c5ca242178fa36448745c6da3`；归档含 `model.pt`、`model.onnx`（opset 17，输入 1×3×1024×1024，输出 1×67×21504）、`threshold.json`、模型卡与测试报告；模型目录被 `.gitignore` 忽略，随工作区保留。
+- 生产模型：`models/dsbi/braille-yolo/`（别名 `production` / `latest`），来源 MLflow run `0a07c50c5ca242178fa36448745c6da3`；归档含 `model.pt`、`model.onnx`（opset 17，输入 1×3×1024×1024，输出 1×67×21504）、`threshold.json`、模型卡与测试报告。该生产模型目录已随仓库提交（约 17 MB，供 git clone 后直接运行 Web 演示与 `scripts/demo.py`）；基线模型 `models/dsbi/braille-yolo-baseline/`、对比报告及其他模型归档仍由 `.gitignore` 忽略并保留在作者本地。
 - 阈值：验证集 F1（micro、类别感知、IoU=0.5）最优为 **0.15**（P=0.4787 / R=0.9213 / F1=0.6301）。
 - 独立测试集（生产模型 `braille-yolo` 只执行一次）：运行 `runs/dsbi/eval/20261229-175850-64b5`，mAP50=0.4682、mAP50-95=0.3405；阈值 0.15 下 P=0.4743、R=0.8971、F1=0.6206、定位召回=0.9139；结果已回写模型卡、`model.json.test` 与 `test_report.{md,json}`。再次对同一模型执行 `eval run` 被拒绝。完整分析见 [progress.md](../progress.md) 2.8 节与 `runs/dsbi/eval/20261229-175850-64b5/report.md`。
 

@@ -27,7 +27,7 @@
 
 - **语言与工具**：Python 3.12、uv 管理环境、Click 命令行、pytest、ruff。
 - **检测**：Ultralytics YOLO（YOLO11n 与 YOLO26n 同口径对照，最终选用 YOLO11n，并用 Angelina 的 train 划分做辅助训练），检测单元为盲符，类别为 63 种六点位模式（b01–b63）。
-- **数据**：以 DSBI 中文盲文数据为主、Angelina 数据为辅；原始数据原件在 `../毕设需要/`，工作区 `data/raw/` 有读取用副本（git 忽略），不提交到仓库。
+- **数据**：以 DSBI 中文盲文数据为主、Angelina 数据为辅；原始数据原件在 `../毕设需要/`，工作区 `data/raw/` 有读取用副本。完整数据集与 `data/processed/` 不提交到仓库，仅随仓库提供一张 0.99 MB 的演示样例图 `data/raw/dsbi/Massage/M+5+recto.jpg`（`scripts/demo.py` 默认使用）。
 - **盲文转写**：现行盲文点位表 + 规则解码（声母/韵母/声调/简写/数字/标点/省写切分）+ 本地 jieba 词频与 pypinyin 声调词级中文候选 + 教材词句加权；未核实点位/低频/歧义/未知拼音标为可疑，由用户在校对页确认。系统不承诺对任意新照片做到 100% 全自动转写；当前真实端到端文本质量受上游检测误检限制（详见 [docs/progress.md](docs/progress.md) 3.2–3.3）。
 - **后端**：FastAPI + SQLite（`src/odplatform/web/`，阶段 4 已实现），bcrypt 密码哈希、JWT 登录会话、管理员/教师 RBAC、默认管理员首次登录强制改密；`odp web serve` 启动并同源托管前端。
 - **前端**：Vue 3 + TypeScript + Vite 的响应式 Web（`apps/web/`，已实现），手机和电脑共用；墨绿/米白/暖金“点读”界面，覆盖登录、工作台、识别上传、识别详情/人工校对、批整改记录、作业批改、教材与对照、学生、统计与导出、账号管理、模型与设置。
@@ -35,6 +35,34 @@
 - **实验追踪**：MLflow（实验 `braille-detection`）；训练默认自动记录参数、逐轮/最终/逐类指标、曲线和最佳权重，并与 `runs/` 运行记录互相引用。
 
 ## 快速开始（Windows 一键启动）
+
+### 从 GitHub 克隆启动（老师/同学验收）
+
+仓库 URL：`https://github.com/bssjjs/TRANG`。克隆后无需下载模型或数据集即可启动 Web 系统并完成上传识别演示：
+
+1. **准备环境**：Windows 10/11；安装 Git、[uv](https://docs.astral.sh/uv/) 和 Node.js 20+（含 npm）。首次安装依赖需要联网，`uv sync` 会下载 PyTorch、FastAPI、Ultralytics 等 Python 依赖，耗时取决于网络。
+2. **获取代码并进入项目目录**：
+
+   ```powershell
+   git clone https://github.com/bssjjs/TRANG.git BRAP
+   cd BRAP
+   ```
+
+3. **启动系统**：双击 `start_web.cmd`（或在 PowerShell 执行 `.\scripts\start_web.ps1`）。脚本会自动检查 `.venv`（缺失时执行 `uv sync`）、检查 `apps/web/dist/index.html`（缺失时进入 `apps/web` 执行 `npm install` 与 `npm run build`），随后启动 `odp web serve --host 0.0.0.0 --port 8000` 并打印本机/局域网地址。也可以手动执行：
+
+   ```powershell
+   uv sync
+   cd apps/web; npm install; npm run build; cd ../..
+   uv run odp web serve --host 0.0.0.0 --port 8000
+   ```
+
+4. **打开与登录**：浏览器访问 `http://127.0.0.1:8000/`；默认管理员 `admin` / `Admin@12345`（首次登录强制改密）。`var/` 不随仓库提供，首次启动会自动初始化空业务数据库；可在系统内新建学生、教材、作业并上传图片。接口文档 `/docs`，健康检查 `/api/health`。
+5. **克隆版包含与不包含的内容**：
+   - 已包含：`models/dsbi/braille-yolo/` 生产模型归档（`model.pt` 约 5.6 MB、`model.onnx` 约 10.9 MB 及模型卡、阈值、测试报告、曲线等，共约 17 MB）；`data/raw/dsbi/Massage/M+5+recto.jpg` 演示样例图（约 0.99 MB，可上传到识别页，也可运行 `uv run python scripts/demo.py` 验证“识别→校对→作业→批改→统计→导出”全流程）；源码、测试、配置、文档、启动脚本。
+   - 不包含（体积或隐私原因，保留在作者本地）：`.venv/`、`apps/web/node_modules/`、`apps/web/dist/`（启动脚本生成）；完整 `data/` 数据集与 `data/processed/`（约 2.6 GB）；`runs/`、`mlflow.db`、`mlruns/` 实验记录；基线模型 `models/dsbi/braille-yolo-baseline/` 与其它模型归档；`var/` 作者的业务数据库、上传图片、导出与备份。**仅运行 Web 演示不需要这些内容**；重新训练/评估/数据质检需使用原始 DSBI 与 Angelina 数据集，步骤见 [docs/progress.md](docs/progress.md) 与 [docs/design/data.md](docs/design/data.md)。
+6. **无法连接或启动失败**：Windows 首次启动若弹出防火墙提示，请允许“专用网络”；端口被占用可执行 `.\scripts\start_web.ps1 -Port 8001`；页面显示 JSON 而非界面说明前端尚未构建，重新执行启动脚本或 `cd apps/web; npm install; npm run build`。手机访问见下方第 2、5 条。
+
+### 首次使用：一键脚本与手动命令
 
 1. **首次使用**：确认已安装 `uv`、Node.js 20+ 与 npm；双击仓库根目录的 `start_web.cmd`（或在 PowerShell 执行 `.\scripts\start_web.ps1`）。脚本会自动检查 `.venv`（缺失时执行 `uv sync`）、检查 `apps/web/dist/index.html`（缺失时执行 `npm install` 与 `npm run build`），随后启动 `odp web serve --host 0.0.0.0 --port 8000` 并打印本机/局域网地址。也可以手动执行：
 
@@ -176,9 +204,9 @@ BRAP/
 ├─ tests/                # 自动化测试（与源码对应，不打真实工作区）
 ├─ docs/                 # 需求、设计、阶段进度、实验分析与验收清单
 ├─ configs/              # 数据集配置（dsbi.yaml、angelina.yaml，含 split 规则）、训练配置 configs/train/、模型归档配置 models.yaml
-├─ data/                 # 原始与处理后的数据（不提交）；processed/<数据集>/yolo/ 可直接用于训练
+├─ data/                 # 完整原始与处理数据不提交；仅提交演示样例图 data/raw/dsbi/Massage/M+5+recto.jpg
 ├─ runs/                 # 数据处理、训练、评估、推理的运行产物（不提交）
-├─ models/               # 模型选优/归档产物（model.pt、model.onnx、模型卡、对比报告，不提交；随工作区保留）
+├─ models/               # 生产模型 models/dsbi/braille-yolo/（约 17 MB）随仓库提交；基线、对比报告等不提交
 ├─ mlflow.db、mlruns/    # MLflow 本地追踪存储（SQLite + artifacts，不提交）
 ├─ apps/web/             # 响应式前端（Vue 3 + TypeScript + Vite；dist/ 由 odp web serve 同源托管）
 ├─ scripts/              # start_web.ps1 一键启动脚本、demo.py 隔离演示脚本
@@ -188,7 +216,7 @@ BRAP/
 
 ## 数据与备份
 
-- 原始数据原件保留在 `../毕设需要/`：`DSBI-master/DSBI-master/`（主）和 `AngelinaDataset-master/AngelinaDataset-master/`（辅）；工作区 `data/raw/dsbi/`、`data/raw/angelina/` 是读取用副本，`data/processed/` 是转换产物，两者均由 `.gitignore` 忽略。
+- 原始数据原件保留在 `../毕设需要/`：`DSBI-master/DSBI-master/`（主）和 `AngelinaDataset-master/AngelinaDataset-master/`（辅）；工作区 `data/raw/dsbi/`、`data/raw/angelina/` 是读取用副本，`data/processed/` 是转换产物，完整数据均由 `.gitignore` 忽略；例外是随仓库提交的一张 0.99 MB 演示样例图 `data/raw/dsbi/Massage/M+5+recto.jpg`。
 - 阶段 4 业务数据（SQLite、上传原图/标注图/导出文件）保存在 `var/api/`：已在 `paths.AREAS` 登记为不可清理、受 `PROTECTED` 保护、被 `.gitignore` 忽略；不要在网页外直接删改，迁移/备份工作区时请一并备份 `var/`。
 - 原 ODPlatform 的 git 历史、旧课程文档、旧安全帽演示和旧工作区状态已备份到仓库外的 `../_备份/odplatform-before-reset-20261228-164208/`；仓库从全新 git 历史开始。
 - 详细环境、阶段 0 验收记录和数据说明见 [docs/progress.md](docs/progress.md) 与 [docs/design/data.md](docs/design/data.md)。
