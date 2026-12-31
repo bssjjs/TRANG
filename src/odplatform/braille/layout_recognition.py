@@ -18,7 +18,11 @@ import numpy as np
 
 from odplatform.braille.candidates import common_char_candidates
 from odplatform.braille.decode import decode_detections
-from odplatform.braille.dot_recognition import DEFAULT_COL_PITCH, DEFAULT_ROW_PITCH
+from odplatform.braille.dot_recognition import (
+    DEFAULT_COL_PITCH,
+    DEFAULT_ROW_PITCH,
+    dots_from_cells,
+)
 from odplatform.braille.errors import BrailleError
 from odplatform.data.dots import cell_dot_slots
 
@@ -233,7 +237,8 @@ def recognize_layout(
         col_pitch_hint: 列距先验（像素）；同上。
 
     Returns:
-        含 ``lines``、``cells``、``tokens``、``pinyin``、``text``、``stats``、``outliers`` 的字典。
+        含 ``dots``、``lines``、``cells``、``tokens``、``pinyin``、``text``、``stats``、
+        ``outliers`` 的字典；``dots`` 只包含凸点模型确认并匹配到槽位的凸点。
     """
     threshold = float(confidence_threshold)
     gray = cv2.cvtColor(image_bgr, cv2.COLOR_BGR2GRAY) if image_bgr.ndim == 3 else image_bgr
@@ -246,6 +251,7 @@ def recognize_layout(
         "col_pitch": float(col_pitch_hint or DEFAULT_COL_PITCH),
         "lines": [],
         "cells": [],
+        "dots": [],
         "tokens": [],
         "pinyin": "",
         "text": "",
@@ -440,6 +446,7 @@ def recognize_layout(
 
     result["lines"] = lines_out
     result["cells"] = cells_out
+    result["dots"] = dots_from_cells(cells_out)
     result["stats"]["dot_count"] = matched_dots
     result["stats"]["cell_count"] = len(cells_out)
     result["stats"]["line_count"] = len(lines_out)

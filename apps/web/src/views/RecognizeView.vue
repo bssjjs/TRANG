@@ -154,7 +154,7 @@ onBeforeUnmount(revokePreview)
     <header class="page-head">
       <div>
         <p class="eyebrow">BRAILLE RECOGNITION</p>
-        <h1 class="page-title">盲文图像识别与转写</h1>
+        <h1 class="page-title">盲文凸点定位与常用字符识别</h1>
         <p class="page-sub">
           上传或拍摄盲文图片，系统定位凸点与盲符格并给出拼音、数字与标点结果；常用字由人工点选确认，不自动确定整句汉字。
         </p>

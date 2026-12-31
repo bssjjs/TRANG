@@ -1,4 +1,4 @@
-"""``odp braille``：面向新流程的凸点识别命令行（质量预检、网格拟合、规则转写与标注图）。"""
+"""``odp braille``：面向新流程的凸点识别命令行（质量预检、网格拟合、规则解码与标注图）。"""
 
 from __future__ import annotations
 
@@ -11,7 +11,7 @@ from odplatform.braille.dot_archive import archive_dot_model
 from odplatform.braille.dot_eval import evaluate_dataset
 from odplatform.braille.dot_runtime import get_detector, layout_model_path, model_dir
 from odplatform.braille.layout_eval import evaluate_layout
-from odplatform.braille.pipeline import recognize_image, render_annotation
+from odplatform.braille.pipeline import analyze_image_quality, recognize_image, render_annotation
 from odplatform.braille.preprocess import read_image, write_image
 from odplatform.common.errors import OdpError
 from odplatform.common.fileio import write_json
@@ -19,7 +19,7 @@ from odplatform.common.paths import get_workspace
 from odplatform.common.run import start_run
 
 
-@click.group("braille", help="凸点识别：上传/读取图片，输出凸点、盲符格、拼音与数字标点结果。")
+@click.group("braille", help="凸点识别：读取图片，输出凸点坐标、盲符格、拼音与数字标点结果。")
 def braille_group() -> None:
     """面向新选题的盲文识别命令组。"""
 
@@ -322,7 +322,7 @@ def eval_layout_cmd(
     click.echo(f"  评估报告：{_rel(target)}")
 
 
-@braille_group.command("recognize", help="对单张盲文图片执行凸点检测、网格拟合与规则转写。")
+@braille_group.command("recognize", help="对单张盲文图片执行凸点检测、网格拟合与常用字符规则解码。")
 @click.argument("image", type=click.Path(exists=True, dir_okay=False, path_type=Path))
 @click.option(
     "--output-dir",
@@ -373,6 +373,7 @@ def recognize_cmd(
             row_pitch=float(row_pitch) if row_pitch > 0 else None,
             col_pitch=float(col_pitch) if col_pitch > 0 else None,
         )
+        _quality, prepared_gray, _angle, _matrix = analyze_image_quality(image_bgr)
         annotated = render_annotation(image_bgr, result)
         stats = result.get("stats", {})
         run.summary.update(
@@ -380,6 +381,7 @@ def recognize_cmd(
                 "action": "braille_recognize",
                 "image": str(image),
                 "stats": stats,
+                "dot_count": len(result.get("dots", [])),
                 "pinyin": result.get("pinyin", ""),
                 "text": result.get("text", ""),
             }
@@ -389,19 +391,23 @@ def recognize_cmd(
             saved_dir = output_dir
             saved_dir.mkdir(parents=True, exist_ok=True)
             write_json(saved_dir / "result.json", result)
+            write_image(saved_dir / "preprocessed.png", prepared_gray)
             write_image(saved_dir / "annotated.png", annotated)
         else:
             write_json(run.path("result.json"), result)
+            write_image(run.path("preprocessed.png"), prepared_gray)
             write_image(run.path("annotated.png"), annotated)
 
     click.echo(f"已识别：{image.name}")
     click.echo(
-        f"  凸点 {stats.get('dot_count', 0)} 个，盲符格 {stats.get('cell_count', 0)} 个，行 {stats.get('line_count', 0)} 行"
+        f"  凸点 {stats.get('dot_count', 0)} 个（已定位 {len(result.get('dots', []))} 个，坐标与置信度见 result.json 的 dots），"
+        f"盲符格 {stats.get('cell_count', 0)} 个，行 {stats.get('line_count', 0)} 行"
     )
+    warning_count = len(result.get("quality", {}).get("issues", []))
     click.echo(
-        f"  疑似漏点 {stats.get('suspected_missing_count', 0)} 个，质量提示 {stats.get('warning_count', 0)} 条"
+        f"  疑似漏点 {stats.get('suspected_missing_slots', 0)} 个，质量提示 {warning_count} 条"
     )
-    if stats.get("warning_count"):
+    if warning_count:
         for issue in result.get("quality", {}).get("issues", []):
             click.echo(f"  质量提示：{issue}")
     click.echo(f"  拼音：{result.get('pinyin', '')}")
@@ -409,7 +415,9 @@ def recognize_cmd(
     if saved_dir is not None:
         click.echo(f"  结果目录：{_rel(saved_dir)}/")
     else:
-        click.echo(f"  运行记录：{run.ref}（runs/{run.ref}/result.json、annotated.png）")
+        click.echo(
+            f"  运行记录：{run.ref}（runs/{run.ref}/preprocessed.png、annotated.png、result.json）"
+        )
 
 
 def _resolve_threshold(explicit: float | None) -> float:

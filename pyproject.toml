@@ -6,7 +6,7 @@
 [project]
 name = "odplatform"     # 内部包名：安装、发布和代码里 import 都用它（项目目录为 BRAP）
 version = "0.2.0"       # 版本号只写道这里，代码通过importlib.metadata读取
-description = "BRAP: 基于 YOLO 的盲文图像识别与转写系统"
+description = "BRAP: 基于YOLO的盲文凸点定位与常用字符识别系统"
 readme = "README.md"
 authors = [
     { name = "Azurekite", email = "sx12101184@qq.com" }

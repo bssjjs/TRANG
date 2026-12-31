@@ -38,7 +38,7 @@ Thumbs.db
 !/data/raw/dsbi/Massage/M+5+recto.jpg
 /data/processed/
 # 模型归档默认不提交；仅生产模型目录随仓库提供，保证克隆后可启动系统识别演示。
-# 基线模型、对比报告及其余训练产物仍保留在本地。
+# 其余训练产物、基线与对比报告均为本地生成物，不提交。
 /models/*
 !/models/dsbi/
 /models/dsbi/*

@@ -13,7 +13,7 @@ import cv2
 import numpy as np
 
 from odplatform.braille import dot_runtime
-from odplatform.braille.pipeline import recognize_image, render_annotation
+from odplatform.braille.pipeline import analyze_image_quality, recognize_image, render_annotation
 from odplatform.common.errors import OdpError
 from odplatform.common.fileio import atomic_write_bytes
 from odplatform.web import db
@@ -92,6 +92,11 @@ def _row_to_public(row: Any, *, include_result: bool) -> dict[str, Any]:
     data["annotated_path"] = f"/api/recognitions/{data['id']}/media/annotated"
     data["image_url"] = data["image_path"]
     data["annotated_url"] = data["annotated_path"]
+    prepared_url = f"/api/recognitions/{data['id']}/media/preprocessed"
+    data["preprocessed_path"] = (
+        prepared_url if (_record_dir(int(data["id"])) / "preprocessed.png").is_file() else None
+    )
+    data["preprocessed_url"] = data["preprocessed_path"]
     data["proofread"] = bool(data.get("proofread", 0))
     data["quality"] = quality
     if include_result:
@@ -146,8 +151,14 @@ def create_recognition(
     record_dir.mkdir(parents=True, exist_ok=True)
     original_path = record_dir / f"original{extension}"
     annotated_path = record_dir / "annotated.png"
+    preprocessed_path = record_dir / "preprocessed.png"
     try:
         atomic_write_bytes(original_path, image_bytes)
+        _quality, prepared_gray, _angle, _matrix = analyze_image_quality(image)
+        ok, prepared_buffer = cv2.imencode(".png", prepared_gray)
+        if not ok:
+            raise RuntimeError("无法编码预处理图")
+        atomic_write_bytes(preprocessed_path, prepared_buffer.tobytes())
         result = recognize_image(
             image,
             detector,
@@ -372,19 +383,27 @@ def delete_recognition(recognition_id: int, *, db_path: Path | None = None) -> d
 
 
 def recognition_media_path(recognition_id: int, kind: str, *, db_path: Path | None = None) -> Path:
-    """取得原图或标注图文件路径，并确保不会越出该记录的目录。"""
+    """取得原图、预处理图或标注图路径，并确保不会越出该记录的目录。"""
     row = _fetch_row(recognition_id, db_path)
+    record_root = _record_dir(recognition_id).resolve()
     if kind in {"original", "image"}:
         field = "image_path"
     elif kind in {"annotated", "annotation"}:
         field = "annotated_path"
+    elif kind in {"preprocessed", "preprocess"}:
+        path = _record_dir(recognition_id) / "preprocessed.png"
+        if not path.is_file() or not path.resolve().is_relative_to(record_root):
+            raise NotFoundError(
+                "预处理图不存在",
+                hint="该记录可能由旧版本生成，请重新识别以生成灰度纠偏预处理图",
+            )
+        return path
     else:
-        raise NotFoundError("不存在的媒体类型", hint="可选 original 或 annotated")
+        raise NotFoundError("不存在的媒体类型", hint="可选 original、preprocessed 或 annotated")
     raw = row[field]
     if not raw:
         raise NotFoundError("该记录没有对应的图片")
     path = Path(str(raw))
-    record_root = _record_dir(recognition_id).resolve()
     if not path.is_file() or not path.resolve().is_relative_to(record_root):
         raise NotFoundError("图片文件不存在")
     return path

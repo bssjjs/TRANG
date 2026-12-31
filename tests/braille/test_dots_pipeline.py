@@ -11,9 +11,14 @@ import pytest
 
 from odplatform.braille import dot_runtime
 from odplatform.braille.candidates import common_char_candidates, normalize_pinyin
-from odplatform.braille.dot_recognition import recognize_dots
+from odplatform.braille.dot_recognition import dots_from_cells, recognize_dots
 from odplatform.braille.layout_recognition import recognize_layout
-from odplatform.braille.pipeline import analyze_image_quality, recognize_image, render_annotation
+from odplatform.braille.pipeline import (
+    _remap_boxes,
+    analyze_image_quality,
+    recognize_image,
+    render_annotation,
+)
 from odplatform.braille.traditional import detect_traditional_dots
 from odplatform.common.errors import ConfigError
 from odplatform.data.dots import DotsDataError, cell_dot_slots
@@ -129,6 +134,134 @@ def test_recognize_dots_decodes_pinyin_and_candidates() -> None:
     assert result["cells"][0]["label"] == "b03"
     assert result["cells"][0]["mask"] == 3
     assert result["cells"][0]["status"] == "detected"
+    assert len(result["dots"]) == 5
+    assert result["dots"][0]["x"] == pytest.approx(100.0)
+    assert result["dots"][0]["y"] == pytest.approx(100.0)
+    assert result["dots"][0]["confidence"] == pytest.approx(0.9)
+    assert result["dots"][0]["status"] == "matched"
+    assert result["dots"][0]["line"] == 1
+    assert result["dots"][0]["column"] == 1
+    assert isinstance(result["dots"][0]["slot"], int)
+
+
+def test_dots_from_cells_keeps_only_raised_model_detections() -> None:
+    """凸点坐标表只收录凸点模型确认的槽位，排除空槽、疑似槽与版面兜底槽位。"""
+    cells: list[dict[str, Any]] = [
+        {
+            "line": 1,
+            "column": 2,
+            "cell_index": 1,
+            "slots": [
+                {
+                    "slot": 1,
+                    "status": "detected",
+                    "source": "dot_model",
+                    "confidence": 0.87654,
+                    "dot_box": [10.0, 20.0, 20.0, 30.0],
+                },
+                {
+                    "slot": 2,
+                    "status": "empty",
+                    "source": "dot_model",
+                    "confidence": 0.0,
+                    "dot_box": [30.0, 20.0, 40.0, 30.0],
+                },
+                {
+                    "slot": 3,
+                    "status": "suspect_missing",
+                    "source": "dot_model",
+                    "confidence": 0.2,
+                    "dot_box": [10.0, 40.0, 20.0, 50.0],
+                },
+                {
+                    "slot": 4,
+                    "status": "detected",
+                    "source": "layout_cell_model",
+                    "confidence": 0.0,
+                    "dot_box": [30.0, 40.0, 40.0, 50.0],
+                },
+                {
+                    "slot": 5,
+                    "status": "detected",
+                    "source": "traditional",
+                    "confidence": 0.5,
+                },
+                {
+                    "slot": 6,
+                    "status": "detected",
+                    "source": "dot_model",
+                    "confidence": 0.0,
+                    "dot_box": [1.0, 2.0, 3.0, 4.0],
+                },
+            ],
+        },
+        {
+            "line": 2,
+            "column": 3,
+            "slots": [
+                {
+                    "slot": 2,
+                    "status": "detected",
+                    "source": None,
+                    "confidence": 0.6,
+                    "dot_box": [50.0, 60.0, 60.0, 70.0],
+                }
+            ],
+        },
+    ]
+    dots = dots_from_cells(cells)
+    assert len(dots) == 2
+    first = dots[0]
+    assert first["index"] == 0
+    assert first["x"] == pytest.approx(15.0)
+    assert first["y"] == pytest.approx(25.0)
+    assert first["box"] == pytest.approx([10.0, 20.0, 20.0, 30.0])
+    assert first["confidence"] == pytest.approx(0.8765)
+    assert first["source"] == "dot_model"
+    assert first["status"] == "matched"
+    assert (first["line"], first["column"], first["cell_index"], first["slot"]) == (1, 2, 1, 1)
+    second = dots[1]
+    assert second["index"] == 1
+    assert (second["x"], second["y"]) == pytest.approx((55.0, 65.0))
+    assert second["confidence"] == pytest.approx(0.6)
+    assert second["source"] == "dot_model"
+    assert (second["line"], second["column"], second["slot"]) == (2, 3, 2)
+
+
+def test_remap_boxes_maps_dot_coordinates_back_to_original_image() -> None:
+    """纠偏旋转后，凸点坐标与框会从校正工作图映射回用户上传的原图坐标系。"""
+    matrix = cv2.getRotationMatrix2D((50.0, 50.0), 90.0, 1.0)
+    inverse = cv2.invertAffineTransform(matrix)
+    result: dict[str, Any] = {
+        "cells": [
+            {
+                "cell_box": [40.0, 40.0, 50.0, 50.0],
+                "slots": [
+                    {
+                        "box": [40.0, 40.0, 46.0, 46.0],
+                        "dot_box": [42.0, 42.0, 48.0, 48.0],
+                    }
+                ],
+            }
+        ],
+        "outliers": [{"box": [40.0, 40.0, 46.0, 46.0]}],
+        "dots": [{"x": 45.0, "y": 45.0, "box": [42.0, 42.0, 48.0, 48.0]}],
+    }
+    _remap_boxes(result, inverse)
+
+    expected = cv2.transform(np.array([[[45.0, 45.0]]], dtype=np.float64), inverse)[0, 0]
+    dot = result["dots"][0]
+    assert dot["x"] == pytest.approx(expected[0], abs=0.011)
+    assert dot["y"] == pytest.approx(expected[1], abs=0.011)
+    # 原 6×6 的轴对齐框旋转 90° 后仍是 6×6，只是中心回到原图坐标。
+    assert dot["box"][0] == pytest.approx(expected[0] - 3.0, abs=0.011)
+    assert dot["box"][1] == pytest.approx(expected[1] - 3.0, abs=0.011)
+    assert dot["box"][2] == pytest.approx(expected[0] + 3.0, abs=0.011)
+    assert dot["box"][3] == pytest.approx(expected[1] + 3.0, abs=0.011)
+    slot = result["cells"][0]["slots"][0]
+    assert slot["box"] != [40.0, 40.0, 46.0, 46.0]
+    assert slot["dot_box"] != [42.0, 42.0, 48.0, 48.0]
+    assert result["outliers"][0]["box"] != [40.0, 40.0, 46.0, 46.0]
 
 
 def test_recognize_dots_flags_low_confidence_candidate_as_suspect() -> None:
@@ -302,6 +435,12 @@ def test_recognize_layout_filters_ghost_row_and_keeps_raised_syllables() -> None
     assert result["stats"]["cell_count"] == 6
     assert result["stats"]["rejected_cells"] == 4
     assert result["stats"]["dot_count"] == 9
+    assert len(result["dots"]) == 9
+    assert all(dot["status"] == "matched" for dot in result["dots"])
+    assert all(isinstance(dot["x"], (int, float)) for dot in result["dots"])
+    assert all(isinstance(dot["confidence"], (int, float)) for dot in result["dots"])
+    assert {(dot["slot"]) for dot in result["dots"]} <= {1, 2, 3, 4, 5, 6}
+    assert all(dot["source"] != "layout_cell_model" for dot in result["dots"])
     assert result["stats"]["suspected_missing_slots"] == 1
     assert result["stats"]["suspected_missing_cells"] == 1
     assert result["outliers"] == []
@@ -339,6 +478,7 @@ def test_recognize_layout_falls_back_to_polarity_without_dot_candidates() -> Non
     assert result["stats"]["line_count"] == 1
     assert result["stats"]["cell_count"] == 6
     assert result["stats"]["rejected_cells"] == 4
+    assert result["dots"] == []
     assert result["pinyin"] == "ba ba"
 
 

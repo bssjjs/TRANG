@@ -303,7 +303,8 @@ def recognize_dots(
         row_pitch_hint / col_pitch_hint: 人工指定的点距（像素）；None 表示自动估计。
 
     Returns:
-        包含 lines、cells、tokens、pinyin、text、stats、outliers 的字典。
+        包含 dots、lines、cells、tokens、pinyin、text、stats、outliers 的字典；``dots``
+        为拟合进六点网格的凸点，逐项带原图/工作图坐标 ``(x, y)``、框与置信度。
     """
     threshold = float(confidence_threshold)
     candidate_floor = min(float(candidate_confidence), threshold)
@@ -318,6 +319,7 @@ def recognize_dots(
         "col_pitch": float(col_pitch_hint or DEFAULT_COL_PITCH),
         "lines": [],
         "cells": [],
+        "dots": [],
         "tokens": [],
         "pinyin": "",
         "text": "",
@@ -581,6 +583,7 @@ def recognize_dots(
             cell["line"] = idx
     result["lines"] = lines_out
     result["cells"] = cells_out
+    result["dots"] = dots_from_cells(cells_out)
     if cells_out:
         decode_input = [
             {
@@ -633,3 +636,43 @@ def _box_of(center_row: np.ndarray) -> list[float]:
     half = 4.6
     cx, cy = float(center_row[0]), float(center_row[1])
     return [round(cx - half, 2), round(cy - half, 2), round(cx + half, 2), round(cy + half, 2)]
+
+
+def dots_from_cells(cells: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """从已拟合的盲符格槽位整理出凸点的坐标、置信度与所属行列。
+
+    只收录由凸点模型真实检测并匹配到槽位的凸点；版面模型在缺少凸点证据时的
+    保底槽位（``source == "layout_cell_model"``）只参与解码，不作为凸点定位结果，
+    避免把零置信度的兜底位置误报为已定位的凸点。坐标取工作图（通常为纠偏图）
+    中凸点框的中心，流水线随后会在纠偏时统一映射回原图坐标。
+    """
+    dots: list[dict[str, Any]] = []
+    for cell in cells:
+        for slot in cell.get("slots", []):
+            if slot.get("status") != "detected":
+                continue
+            if slot.get("source") == "layout_cell_model":
+                continue
+            box = slot.get("dot_box")
+            if not isinstance(box, (list, tuple)) or len(box) != 4:
+                continue
+            confidence = round(float(slot.get("confidence", 0.0)), 4)
+            if confidence <= 0.0:
+                continue
+            x1, y1, x2, y2 = (float(value) for value in box)
+            dots.append(
+                {
+                    "index": len(dots),
+                    "x": round((x1 + x2) / 2.0, 2),
+                    "y": round((y1 + y2) / 2.0, 2),
+                    "box": [round(x1, 2), round(y1, 2), round(x2, 2), round(y2, 2)],
+                    "confidence": confidence,
+                    "source": str(slot.get("source") or "dot_model"),
+                    "status": "matched",
+                    "line": int(cell.get("line", 0)),
+                    "column": int(cell.get("column", 0)),
+                    "cell_index": int(cell.get("cell_index", 0)),
+                    "slot": int(slot.get("slot", 0)),
+                }
+            )
+    return dots

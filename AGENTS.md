@@ -6,7 +6,7 @@ AI 助手开始工作前会读取本文件，所以规则要写得具体、可�
 
 ## 1. 项目概况
 
-- BRAP（原 ODPlatform）是基于 YOLO 的盲文图像识别与转写系统，当前项目目录为 `BRAP/`，沿用原 ODPlatform 通用视觉平台的工程架构与规则。
+- BRAP（原 ODPlatform）是基于YOLO的盲文凸点定位与常用字符识别系统，当前项目目录为 `BRAP/`，沿用原 ODPlatform 通用视觉平台的工程架构与规则。
 - 内部包名仍为 `odplatform`（为兼容既有导入、测试与脚本保持不变），代码在 `src/odplatform/`，命令入口为 `odp`，测试在 `tests/`。
 - 每个阶段的任务需求在 `docs/requirements/`，重要设计决定在 `docs/adr/`。动手前先读对应的需求文档。
 

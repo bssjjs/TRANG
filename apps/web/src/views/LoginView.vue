@@ -177,7 +177,7 @@ async function submit() {
           <p>首次登录需要使用初始密码设置新密码；如忘记密码，请联系管理员重置。</p>
         </div>
       </div>
-      <p class="login-copyright">BRAP · 基于 YOLO 的盲文图像识别与转写系统</p>
+      <p class="login-copyright">BRAP · 基于YOLO的盲文凸点定位与常用字符识别系统</p>
     </section>
   </div>
 </template>

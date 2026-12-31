@@ -62,6 +62,7 @@ function makeRecord(overrides: Partial<RecognitionRecord> = {}): RecognitionReco
     warning_count: 2,
     image_url: '/api/recognitions/7/media/original',
     annotated_url: '/api/recognitions/7/media/annotated',
+    preprocessed_url: '/api/recognitions/7/media/preprocessed',
     quality: {
       ok: false,
       issues: ['图像偏暗，可能影响凸点识别', '图像倾斜约 3.20°'],
@@ -72,6 +73,43 @@ function makeRecord(overrides: Partial<RecognitionRecord> = {}): RecognitionReco
       height: 800,
     },
     result: {
+      preprocess: {
+        width: 1200,
+        height: 800,
+        skew_angle_deg: 3.2,
+        deskew_applied: true,
+      },
+      detection: {
+        engine: 'dot_model',
+        candidate_count: 30,
+        detected_count: 12,
+      },
+      dots: [
+        {
+          index: 0,
+          x: 101.24,
+          y: 50.06,
+          confidence: 0.9123,
+          source: 'dot_model',
+          status: 'matched',
+          line: 1,
+          column: 1,
+          cell_index: 0,
+          slot: 1,
+        },
+        {
+          index: 1,
+          x: 118.8,
+          y: 50.2,
+          confidence: 0.784,
+          source: 'traditional',
+          status: 'matched',
+          line: 2,
+          column: 3,
+          cell_index: 2,
+          slot: 4,
+        },
+      ],
       stats: {
         dot_count: 12,
         cell_count: 3,
@@ -300,12 +338,39 @@ describe('RecognitionResult 识别结果展示', () => {
       (token5.find('[aria-label="第 6 个 token 的拼音"]').element as HTMLInputElement).value,
     ).toBe('')
 
-    // 图片查看：原图 / 标注图 / 并排，AuthImage 拿到受保护接口地址
+    // 预处理与凸点定位：预处理摘要、逐点坐标/置信度/槽位/来源
+    const summary = wrapper.find('[data-testid="preprocess-summary"]')
+    expect(summary.text()).toContain('1200 × 800 像素')
+    expect(summary.text()).toContain('3.20°')
+    expect(summary.text()).toContain('已纠偏 -3.20°')
+    expect(summary.text()).toContain('dot_model')
+    const dotRows = wrapper.findAll('[data-testid="dot-row"]')
+    expect(dotRows).toHaveLength(2)
+    expect(dotRows[0].text()).toContain('(101.2, 50.1)')
+    expect(dotRows[0].text()).toContain('0.912')
+    expect(dotRows[0].text()).toContain('第 1 行 · 第 1 格 · 槽位 1')
+    expect(dotRows[0].text()).toContain('YOLO 凸点模型')
+    expect(dotRows[1].text()).toContain('(118.8, 50.2)')
+    expect(dotRows[1].text()).toContain('0.784')
+    expect(dotRows[1].text()).toContain('第 2 行 · 第 3 格 · 槽位 4')
+    expect(dotRows[1].text()).toContain('传统图像处理')
+    expect(wrapper.find('[data-testid="dots-pager"]').exists()).toBe(false)
+
+    // 图片查看：原图 / 预处理图 / 标注图 / 并排，AuthImage 拿到受保护接口地址
     expect(wrapper.find('[data-media-panel="original"]').exists()).toBe(true)
     expect(wrapper.find('[data-media-panel="annotated"]').exists()).toBe(false)
+    expect(wrapper.find('[data-media-panel="preprocessed"]').exists()).toBe(false)
     expect(wrapper.find('[data-media-panel="original"] .auth-image-stub').attributes('data-src')).toBe(
       '/api/recognitions/7/media/original',
     )
+
+    await wrapper.find('[data-media="preprocessed"]').trigger('click')
+    expect(wrapper.findAll('.media-panel')).toHaveLength(1)
+    expect(wrapper.find('[data-media-panel="original"]').exists()).toBe(false)
+    expect(wrapper.find('[data-media-panel="annotated"]').exists()).toBe(false)
+    expect(
+      wrapper.find('[data-media-panel="preprocessed"] .auth-image-stub').attributes('data-src'),
+    ).toBe('/api/recognitions/7/media/preprocessed')
 
     await wrapper.find('[data-media="both"]').trigger('click')
     const panels = wrapper.findAll('.media-panel')
@@ -316,7 +381,12 @@ describe('RecognitionResult 识别结果展示', () => {
 
     await wrapper.find('[data-media="annotated"]').trigger('click')
     expect(wrapper.find('[data-media-panel="original"]').exists()).toBe(false)
+    expect(wrapper.find('[data-media-panel="preprocessed"]').exists()).toBe(false)
     expect(wrapper.find('[data-media-panel="annotated"]').exists()).toBe(true)
+
+    await wrapper.find('[data-action="show-preprocessed"]').trigger('click')
+    expect(wrapper.find('[data-media="preprocessed"]').attributes('aria-selected')).toBe('true')
+    expect(wrapper.find('[data-media-panel="preprocessed"]').exists()).toBe(true)
 
     await wrapper.find('.suspected-card .btn-ghost').trigger('click')
     expect(wrapper.find('[data-media="annotated"]').attributes('aria-selected')).toBe('true')
@@ -464,6 +534,69 @@ describe('RecognitionResult 人工点选与校对保存', () => {
     ).toBe('9')
     expect(wrapper.find('.save-hint').text()).toContain('有未保存的修改：1 处 token 修改')
     expect(wrapper.emitted('updated')).toBeUndefined()
+  })
+
+  it('旧记录缺少预处理图和凸点坐标时展示空态并隐藏预处理图签', () => {
+    const record = makeRecord({
+      preprocessed_url: null,
+      result: {
+        stats: { dot_count: 0, cell_count: 0, line_count: 0, suspected_missing_slots: 0 },
+        tokens: [],
+      },
+    })
+    const wrapper = mountResult(record)
+    expect(wrapper.find('[data-media="preprocessed"]').exists()).toBe(false)
+    expect(wrapper.find('[data-testid="preprocess-summary"]').text()).toContain('1200 × 800 像素')
+    expect(wrapper.find('[data-testid="preprocess-summary"]').text()).toContain('检测引擎—')
+    expect(wrapper.find('[data-testid="preprocessed-missing"]').exists()).toBe(true)
+    expect(wrapper.find('[data-testid="dots-empty"]').text()).toContain('没有可用的凸点定位坐标')
+    expect(wrapper.find('[data-testid="dot-row"]').exists()).toBe(false)
+    expect(wrapper.find('[data-testid="dots-pager"]').exists()).toBe(false)
+  })
+
+  it('凸点坐标表每页 20 条，翻页与切换记录后回到第一页', async () => {
+    const dots = Array.from({ length: 45 }, (_, index) => ({
+      index,
+      x: index + 0.5,
+      y: 100 + index,
+      confidence: 0.5 + index / 100,
+      source: index % 2 === 0 ? 'dot_model' : 'traditional',
+      status: 'matched',
+      line: 1,
+      column: index + 1,
+      cell_index: index,
+      slot: 1,
+    }))
+    const base = makeRecord()
+    const record = makeRecord({
+      result: { ...base.result, dots },
+    })
+    const wrapper = mountResult(record)
+
+    expect(wrapper.findAll('[data-testid="dot-row"]')).toHaveLength(20)
+    const pager = wrapper.find('[data-testid="dots-pager"]')
+    expect(pager.text()).toContain('共 45 个凸点，第 1 / 3 页')
+    expect(wrapper.find('[data-action="dots-prev"]').attributes('disabled')).toBeDefined()
+    expect(wrapper.find('[data-action="dots-next"]').attributes('disabled')).toBeUndefined()
+
+    await wrapper.find('[data-action="dots-next"]').trigger('click')
+    expect(wrapper.find('[data-testid="dots-pager"]').text()).toContain('第 2 / 3 页')
+    const page2 = wrapper.findAll('[data-testid="dot-row"]')
+    expect(page2).toHaveLength(20)
+    expect(page2[0].text()).toContain('(20.5, 120.0)')
+    expect(page2[0].text()).toContain('0.700')
+
+    await wrapper.find('[data-action="dots-next"]').trigger('click')
+    expect(wrapper.find('[data-testid="dots-pager"]').text()).toContain('第 3 / 3 页')
+    expect(wrapper.findAll('[data-testid="dot-row"]')).toHaveLength(5)
+    expect(wrapper.find('[data-action="dots-next"]').attributes('disabled')).toBeDefined()
+
+    await wrapper.find('[data-action="dots-prev"]').trigger('click')
+    expect(wrapper.find('[data-testid="dots-pager"]').text()).toContain('第 2 / 3 页')
+
+    await wrapper.setProps({ record: { ...record, id: 8, title: '另一份记录' } })
+    expect(wrapper.find('[data-testid="dots-pager"]').text()).toContain('第 1 / 3 页')
+    expect(wrapper.findAll('[data-testid="dot-row"]')[0].text()).toContain('(0.5, 100.0)')
   })
 })
 

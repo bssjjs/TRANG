@@ -135,7 +135,7 @@ def recognition_media_endpoint(
     kind: str,
     _user: ReadyUser,
 ) -> FileResponse:
-    """返回原图（original）或标注图（annotated）。"""
+    """返回原图（original）、灰度纠偏预处理图（preprocessed）或标注图（annotated）。"""
     path = recognition.recognition_media_path(recognition_id, kind)
     media_type = mimetypes.guess_type(path.name)[0] or "application/octet-stream"
     return FileResponse(path, media_type=media_type)

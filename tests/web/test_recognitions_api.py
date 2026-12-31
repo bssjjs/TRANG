@@ -53,7 +53,14 @@ def test_upload_recognizes_and_serves_media_and_exports(
     assert record["result"]["tokens"][1]["suspicious"] is True
     assert record["result"]["tokens"][1]["reasons"] == ["疑似漏点"]
     assert record["result"]["stats"]["suspected_missing_slots"] == 1
+    assert record["result"]["preprocess"]["deskew_applied"] is True
+    assert record["result"]["detection"]["engine"] == "fake"
+    assert len(record["result"]["dots"]) == 5
+    assert record["result"]["dots"][0]["x"] == pytest.approx(112.0)
+    assert record["result"]["dots"][0]["confidence"] == pytest.approx(0.93)
+    assert record["result"]["dots"][4]["source"] == "traditional"
     assert record["image_url"] == f"/api/recognitions/{record['id']}/media/original"
+    assert record["preprocessed_url"] == f"/api/recognitions/{record['id']}/media/preprocessed"
     assert record["annotated_url"] == f"/api/recognitions/{record['id']}/media/annotated"
 
     call = fake_pipeline["calls"][0]
@@ -70,6 +77,10 @@ def test_upload_recognizes_and_serves_media_and_exports(
     annotated = client.get(record["annotated_url"], headers=admin_headers)
     assert annotated.status_code == 200
     assert annotated.content[:8] == b"\x89PNG\r\n\x1a\n"
+    preprocessed = client.get(record["preprocessed_url"], headers=admin_headers)
+    assert preprocessed.status_code == 200
+    assert preprocessed.headers["content-type"].startswith("image/png")
+    assert preprocessed.content[:8] == b"\x89PNG\r\n\x1a\n"
 
     txt = client.get(f"/api/recognitions/{record['id']}/export/txt", headers=admin_headers)
     assert txt.status_code == 200
@@ -335,12 +346,25 @@ def test_export_files_written_under_record_dir(
     fake_pipeline: dict[str, Any],
     workspace: Path,
 ) -> None:
-    """识别记录目录只在 var/api/recognitions 下生成原图与标注图。"""
+    """识别记录目录只在 var/api/recognitions 下生成原图、预处理图与标注图。"""
     del fake_pipeline
     record = _upload(client, admin_headers).json()
     record_dir = workspace / "var" / "api" / "recognitions" / str(record["id"])
     assert (record_dir / "original.png").exists()
+    assert (record_dir / "preprocessed.png").exists()
     assert (record_dir / "annotated.png").exists()
     assert not list(record_dir.glob("*.tmp"))
+    preprocessed_url = f"/api/recognitions/{record['id']}/media/preprocessed"
+    assert client.get(preprocessed_url, headers=admin_headers).status_code == 200
+
+    # 旧版本记录没有预处理图：接口返回 404，记录不再暴露预处理图地址。
+    (record_dir / "preprocessed.png").unlink()
+    legacy = client.get(f"/api/recognitions/{record['id']}", headers=admin_headers)
+    assert legacy.status_code == 200
+    assert legacy.json()["preprocessed_url"] is None
+    assert legacy.json()["preprocessed_path"] is None
+    old_media = client.get(preprocessed_url, headers=admin_headers)
+    assert old_media.status_code == 404
+    assert "预处理图" in old_media.json()["detail"]
     missing = client.get("/api/recognitions/999999/media/original", headers=admin_headers)
     assert missing.status_code == 404

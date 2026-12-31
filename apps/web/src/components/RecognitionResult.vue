@@ -11,6 +11,7 @@ import { toast } from '../ui'
 import { formatDateTime } from '../util'
 import type {
   RecognitionCell,
+  RecognitionDot,
   RecognitionLine,
   RecognitionRecord,
   RecognitionToken,
@@ -58,7 +59,9 @@ const emit = defineEmits<{
 const recordState = ref<RecognitionRecord>(props.record)
 const drafts = reactive<Record<number, TokenDraft>>({})
 const titleDraft = ref('')
-const mediaMode = ref<'original' | 'annotated' | 'both'>('original')
+const mediaMode = ref<'original' | 'preprocessed' | 'annotated' | 'both'>('original')
+const DOT_PAGE_SIZE = 20
+const dotPage = ref(1)
 const busyAction = ref('')
 const actionError = ref('')
 const actionHint = ref('')
@@ -81,6 +84,8 @@ watch(
   (record) => {
     recordState.value = record
     resetDrafts(record)
+    mediaMode.value = 'original'
+    dotPage.value = 1
     actionError.value = ''
     actionHint.value = ''
   },
@@ -109,7 +114,30 @@ function numberOr(fallback: number, ...candidates: unknown[]): number {
 
 const tokens = computed<RecognitionToken[]>(() => recordState.value.result?.tokens ?? [])
 const cells = computed<RecognitionCell[]>(() => recordState.value.result?.cells ?? [])
+const dots = computed<RecognitionDot[]>(() => recordState.value.result?.dots ?? [])
+const preprocess = computed(() => recordState.value.result?.preprocess ?? {})
+const detection = computed(() => recordState.value.result?.detection ?? {})
 const quality = computed(() => recordState.value.quality ?? {})
+
+const preprocessedUrl = computed(() => {
+  const explicit = recordState.value.preprocessed_url ?? recordState.value.preprocessed_path ?? ''
+  return typeof explicit === 'string' ? explicit : ''
+})
+
+watch(
+  () => props.record.id,
+  () => {
+    mediaMode.value = 'original'
+    dotPage.value = 1
+  },
+)
+
+watch(
+  dots,
+  () => {
+    dotPage.value = 1
+  },
+)
 
 const qualityIssues = computed<string[]>(() => {
   const merged = [...(quality.value.issues ?? []), ...(quality.value.framing_issues ?? [])]
@@ -137,6 +165,62 @@ const qualityMeta = computed(() => {
       : '未纠偏'
   return { dims, skew, applied }
 })
+
+const preprocessMeta = computed(() => {
+  const info = preprocess.value
+  const dims =
+    typeof info.width === 'number' && typeof info.height === 'number'
+      ? `${info.width} × ${info.height} 像素`
+      : qualityMeta.value.dims
+  const skew =
+    typeof info.skew_angle_deg === 'number' ? `${info.skew_angle_deg.toFixed(2)}°` : qualityMeta.value.skew
+  const applied =
+    info.deskew_applied === true
+      ? qualityMeta.value.applied !== '未纠偏'
+        ? qualityMeta.value.applied
+        : '已纠偏'
+      : info.deskew_applied === false
+        ? '未纠偏（倾斜角在容差内）'
+        : qualityMeta.value.applied
+  const engine = typeof detection.value.engine === 'string' && detection.value.engine ? detection.value.engine : ''
+  return { dims, skew, applied, engine }
+})
+
+function dotCoordinateText(value: unknown): string {
+  return typeof value === 'number' && Number.isFinite(value) ? value.toFixed(1) : '—'
+}
+
+function dotConfidenceText(value: unknown): string {
+  return typeof value === 'number' && Number.isFinite(value) ? value.toFixed(3) : '—'
+}
+
+function dotLocationText(dot: RecognitionDot): string {
+  const parts: string[] = []
+  if (typeof dot.line === 'number') parts.push(`第 ${dot.line} 行`)
+  if (typeof dot.column === 'number') parts.push(`第 ${dot.column} 格`)
+  if (typeof dot.slot === 'number') parts.push(`槽位 ${dot.slot}`)
+  return parts.length ? parts.join(' · ') : '未关联网格槽位'
+}
+
+function dotSourceText(dot: RecognitionDot): string {
+  if (dot.source === 'dot_model') return 'YOLO 凸点模型'
+  if (dot.source === 'traditional') return '传统图像处理'
+  if (dot.source === 'layout_cell_model') return '版面保底'
+  return dot.source ? String(dot.source) : 'YOLO 凸点模型'
+}
+
+const dotPageCount = computed(() => Math.max(1, Math.ceil(dots.value.length / DOT_PAGE_SIZE)))
+
+const pagedDots = computed(() => {
+  const start = (dotPage.value - 1) * DOT_PAGE_SIZE
+  return dots.value
+    .slice(start, start + DOT_PAGE_SIZE)
+    .map((dot, offset) => ({ ordinal: start + offset + 1, dot }))
+})
+
+function goToDotPage(page: number): void {
+  dotPage.value = Math.min(Math.max(1, page), dotPageCount.value)
+}
 
 function cellMissingSlots(cell: RecognitionCell): Array<number | string> {
   const slots: Array<number | string> = []
@@ -721,7 +805,7 @@ async function exportAs(format: 'txt' | 'docx' | 'annotation'): Promise<void> {
         <div>
           <h2 class="section-title">图像查看</h2>
           <p class="section-sub">
-            图片通过带登录凭证的请求加载；标注图会高亮凸点、盲符格与疑似漏点槽位。
+            图片通过带登录凭证的请求加载；可对照原图、灰度纠偏预处理图与标注图，标注图会高亮凸点、盲符格与疑似漏点槽位。
           </p>
         </div>
         <div class="media-tabs" role="tablist" aria-label="图像查看方式">
@@ -735,6 +819,18 @@ async function exportAs(format: 'txt' | 'docx' | 'annotation'): Promise<void> {
             @click="mediaMode = 'original'"
           >
             原图
+          </button>
+          <button
+            v-if="preprocessedUrl"
+            type="button"
+            role="tab"
+            class="btn btn-sm"
+            :class="mediaMode === 'preprocessed' ? 'btn-primary' : 'btn-ghost'"
+            :aria-selected="mediaMode === 'preprocessed'"
+            data-media="preprocessed"
+            @click="mediaMode = 'preprocessed'"
+          >
+            预处理图
           </button>
           <button
             type="button"
@@ -761,7 +857,11 @@ async function exportAs(format: 'txt' | 'docx' | 'annotation'): Promise<void> {
         </div>
       </div>
       <div class="media-grid" :class="{ 'is-both': mediaMode === 'both' }">
-        <figure v-if="mediaMode !== 'annotated'" class="media-panel" data-media-panel="original">
+        <figure
+          v-if="mediaMode === 'original' || mediaMode === 'both'"
+          class="media-panel"
+          data-media-panel="original"
+        >
           <figcaption>
             <strong>原图</strong>
             <span>{{ recordState.original_filename || '原始上传图片' }}</span>
@@ -770,7 +870,20 @@ async function exportAs(format: 'txt' | 'docx' | 'annotation'): Promise<void> {
             <AuthImage :src="originalUrl" :alt="`${recordState.title} 原图`" />
           </div>
         </figure>
-        <figure v-if="mediaMode !== 'original'" class="media-panel" data-media-panel="annotated">
+        <figure v-if="mediaMode === 'preprocessed'" class="media-panel" data-media-panel="preprocessed">
+          <figcaption>
+            <strong>预处理图</strong>
+            <span>灰度化 + 纠偏（{{ preprocessMeta.applied }}）</span>
+          </figcaption>
+          <div class="media-frame">
+            <AuthImage :src="preprocessedUrl" :alt="`${recordState.title} 预处理图`" />
+          </div>
+        </figure>
+        <figure
+          v-if="mediaMode === 'annotated' || mediaMode === 'both'"
+          class="media-panel"
+          data-media-panel="annotated"
+        >
           <figcaption>
             <strong>标注图</strong>
             <span>凸点 / 盲符格 / 疑似漏点高亮</span>
@@ -780,6 +893,94 @@ async function exportAs(format: 'txt' | 'docx' | 'annotation'): Promise<void> {
           </div>
         </figure>
       </div>
+    </section>
+
+    <section class="card card-pad dots-card" data-testid="dots-card">
+      <div class="section-head">
+        <div>
+          <h2 class="section-title">
+            预处理与凸点定位
+            <span class="tool-count">共 {{ dots.length }} 个凸点</span>
+          </h2>
+          <p class="section-sub">
+            上传后先灰度化并按倾斜角纠偏，再由凸点模型定位每个凸点；下表列出原图像素坐标与置信度，数据来自本次识别结果。
+          </p>
+        </div>
+        <button
+          v-if="preprocessedUrl"
+          type="button"
+          class="btn btn-sm btn-ghost"
+          data-action="show-preprocessed"
+          @click="mediaMode = 'preprocessed'"
+        >
+          查看预处理图
+        </button>
+      </div>
+
+      <div class="preprocess-summary" data-testid="preprocess-summary">
+        <span><b>预处理尺寸</b>{{ preprocessMeta.dims || '—' }}</span>
+        <span><b>倾斜角</b>{{ preprocessMeta.skew || '—' }}</span>
+        <span><b>纠偏处理</b>{{ preprocessMeta.applied || '—' }}</span>
+        <span><b>检测引擎</b>{{ preprocessMeta.engine || '—' }}</span>
+      </div>
+      <p v-if="!preprocessedUrl" class="preprocess-hint" data-testid="preprocessed-missing">
+        当前记录未保存灰度纠偏预处理图（可能由旧版本生成）；重新识别后可查看预处理图。
+      </p>
+
+      <div v-if="!dots.length" class="dots-empty" data-testid="dots-empty">
+        本记录没有可用的凸点定位坐标（可能是旧版本记录，或本次未检测到可由凸点模型确认的凸点）。
+      </div>
+      <template v-else>
+        <div class="dots-table-wrap">
+          <table class="dots-table" data-testid="dots-table">
+            <thead>
+              <tr>
+                <th scope="col">序号</th>
+                <th scope="col">原图坐标 (x, y) / 像素</th>
+                <th scope="col">置信度</th>
+                <th scope="col">所属槽位</th>
+                <th scope="col">来源</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr v-for="entry in pagedDots" :key="entry.ordinal" data-testid="dot-row">
+                <td>{{ entry.ordinal }}</td>
+                <td class="dot-coord">
+                  ({{ dotCoordinateText(entry.dot.x) }}, {{ dotCoordinateText(entry.dot.y) }})
+                </td>
+                <td>{{ dotConfidenceText(entry.dot.confidence) }}</td>
+                <td>{{ dotLocationText(entry.dot) }}</td>
+                <td>{{ dotSourceText(entry.dot) }}</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+        <div v-if="dotPageCount > 1" class="dots-pager" data-testid="dots-pager">
+          <span>
+            共 {{ dots.length }} 个凸点，第 {{ dotPage }} / {{ dotPageCount }} 页（每页 {{ DOT_PAGE_SIZE }} 条）
+          </span>
+          <div class="dots-pager-actions">
+            <button
+              type="button"
+              class="btn btn-sm btn-ghost"
+              :disabled="dotPage <= 1"
+              data-action="dots-prev"
+              @click="goToDotPage(dotPage - 1)"
+            >
+              上一页
+            </button>
+            <button
+              type="button"
+              class="btn btn-sm btn-ghost"
+              :disabled="dotPage >= dotPageCount"
+              data-action="dots-next"
+              @click="goToDotPage(dotPage + 1)"
+            >
+              下一页
+            </button>
+          </div>
+        </div>
+      </template>
     </section>
 
     <section class="card card-pad suspected-card" data-testid="suspected-card">
@@ -1251,6 +1452,115 @@ async function exportAs(format: 'txt' | 'docx' | 'annotation'): Promise<void> {
   overflow: hidden;
   background: #14231d;
   border: 1px solid var(--line);
+}
+
+.dots-card .section-title {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.preprocess-summary {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 10px;
+  margin-top: 14px;
+}
+
+.preprocess-summary span {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 6px;
+  padding: 7px 11px;
+  border-radius: 10px;
+  background: var(--surface-soft);
+  border: 1px solid var(--line);
+  color: var(--ink-2);
+  font-size: 12.5px;
+}
+
+.preprocess-summary b {
+  color: var(--muted);
+  font-weight: 500;
+}
+
+.preprocess-hint {
+  margin: 10px 0 0;
+  color: var(--amber);
+  font-size: 12.5px;
+  line-height: 1.7;
+}
+
+.dots-empty {
+  margin-top: 12px;
+  padding: 16px;
+  border-radius: 12px;
+  background: var(--surface-soft);
+  border: 1px dashed var(--line-strong);
+  color: var(--muted);
+  font-size: 13px;
+  line-height: 1.8;
+}
+
+.dots-table-wrap {
+  margin-top: 12px;
+  overflow-x: auto;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--surface);
+}
+
+.dots-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 13px;
+  white-space: nowrap;
+}
+
+.dots-table th {
+  padding: 10px 12px;
+  text-align: left;
+  font-weight: 600;
+  color: var(--ink-2);
+  background: var(--surface-soft);
+  border-bottom: 1px solid var(--line);
+}
+
+.dots-table td {
+  padding: 9px 12px;
+  color: var(--ink-2);
+  border-bottom: 1px solid var(--line);
+}
+
+.dots-table tbody tr:last-child td {
+  border-bottom: 0;
+}
+
+.dots-table tbody tr:nth-child(even) {
+  background: rgba(249, 246, 239, 0.55);
+}
+
+.dot-coord {
+  font-variant-numeric: tabular-nums;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  color: var(--ink);
+}
+
+.dots-pager {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 10px;
+  margin-top: 12px;
+  color: var(--muted);
+  font-size: 12.5px;
+}
+
+.dots-pager-actions {
+  display: flex;
+  gap: 6px;
 }
 
 .suspected-empty,

@@ -366,7 +366,7 @@ onBeforeUnmount(() => {
         <slot />
       </main>
       <footer class="app-foot">
-        <span>BRAP · 基于 YOLO 的盲文图像识别与转写系统</span>
+        <span>BRAP · 基于YOLO的盲文凸点定位与常用字符识别系统</span>
         <span>毕业设计 · 本地识别系统</span>
       </footer>
     </div>

@@ -100,5 +100,5 @@ def show_error(exc: OdpError) -> None:
 @click.option("-v", "--verbose", count=True, help="显示更多过程信息（可叠加，如 -vv）。")
 @click.option("-q", "--quiet", is_flag=True, help="只显示警告和错误。")
 def cli(verbose: int, quiet: bool) -> None:
-    """BRAP 命令行：基于 YOLO 的盲文图像识别与转写系统。"""
+    """BRAP 命令行：基于YOLO的盲文凸点定位与常用字符识别系统。"""
     setup_logging(-1 if quiet else verbose)  # 日志只在这里配置一次

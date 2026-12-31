@@ -23,7 +23,7 @@ logger = logging.getLogger(__name__)
 def create_app() -> FastAPI:
     """创建 Web API 应用；不负责初始化数据库或启动模型。"""
     application = FastAPI(
-        title="BRAP：基于 YOLO 的盲文图像识别与转写系统",
+        title="BRAP：基于YOLO的盲文凸点定位与常用字符识别系统",
         description=(
             "凸点检测、点阵网格拟合、疑似漏点提醒、拼音/数字/标点转写、"
             "常用字候选人工点选、人工校对与导出的后端。"
@@ -50,7 +50,7 @@ def create_app() -> FastAPI:
             "version": __version__,
             "docs": "/docs",
             "health": "/api/health",
-            "message": "BRAP 盲文图像识别与转写系统后端服务",
+            "message": "BRAP 盲文凸点定位与常用字符识别系统后端服务",
         }
 
     if index_file.is_file():

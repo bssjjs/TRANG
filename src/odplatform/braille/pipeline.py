@@ -36,6 +36,12 @@ def _map_box(box: list[float], inverse: np.ndarray) -> list[float]:
     ]
 
 
+def _map_point(x: float, y: float, inverse: np.ndarray) -> tuple[float, float]:
+    """把纠偏图中的点坐标映射回原图坐标。"""
+    mapped = inverse @ np.array([float(x), float(y), 1.0])
+    return round(float(mapped[0]), 2), round(float(mapped[1]), 2)
+
+
 def _remap_boxes(result: dict[str, Any], inverse: np.ndarray) -> None:
     """把识别结果中所有框从纠偏坐标映射回原图，便于前端在原图上高亮。"""
     for cell in result.get("cells", []):
@@ -50,6 +56,11 @@ def _remap_boxes(result: dict[str, Any], inverse: np.ndarray) -> None:
     for outlier in result.get("outliers", []):
         if isinstance(outlier.get("box"), list):
             outlier["box"] = _map_box(outlier["box"], inverse)
+    for dot in result.get("dots", []):
+        if isinstance(dot.get("box"), list):
+            dot["box"] = _map_box(dot["box"], inverse)
+        if isinstance(dot.get("x"), (int, float)) and isinstance(dot.get("y"), (int, float)):
+            dot["x"], dot["y"] = _map_point(float(dot["x"]), float(dot["y"]), inverse)
 
 
 def analyze_image_quality(
@@ -103,8 +114,9 @@ def recognize_image(
         use_layout: 是否允许使用工作区中的版面模型；仅调试或纯凸点网格基准时设为 False。
 
     Returns:
-        含 ``quality``、``preprocess``、``detection``、``lines``、``cells``、``tokens``、
-        ``outliers``、``stats``、``pinyin``、``text`` 的结果字典；图像坐标系为原图坐标。
+        含 ``quality``、``preprocess``、``detection``、``dots``、``lines``、``cells``、
+        ``tokens``、``outliers``、``stats``、``pinyin``、``text`` 的结果字典；``dots``
+        逐项给出已定位凸点的原图坐标、检测框与置信度，所有图像坐标均为原图坐标。
     """
     from odplatform.common.errors import OdpError
 

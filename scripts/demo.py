@@ -324,6 +324,7 @@ def run_demo(home: Path, image: Path, port: int) -> DemoState:
         record_id = record["id"]
         result = record.get("result") or {}
         tokens = result.get("tokens") or []
+        dots = result.get("dots") or []
         stats = result.get("stats") or {}
         quality = result.get("quality") or {}
         state.check(
@@ -333,9 +334,17 @@ def run_demo(home: Path, image: Path, port: int) -> DemoState:
         )
         state.check(
             "输出凸点坐标与置信度",
-            stats.get("dot_count", 0) > 0,
-            f"凸点数={stats.get('dot_count')}，盲符格={stats.get('cell_count')}，"
-            f"行数={stats.get('line_count')}",
+            stats.get("dot_count", 0) > 0
+            and len(dots) == stats.get("dot_count")
+            and all(
+                isinstance(dot.get("x"), (int, float))
+                and isinstance(dot.get("y"), (int, float))
+                and isinstance(dot.get("confidence"), (int, float))
+                and bool(dot.get("source"))
+                for dot in dots
+            ),
+            f"凸点数={stats.get('dot_count')}，结果携带 {len(dots)} 个逐点坐标/置信度/来源；"
+            f"盲符格={stats.get('cell_count')}，行数={stats.get('line_count')}",
         )
         state.check(
             "按编码表映射拼音并给常用字候选",
@@ -363,12 +372,22 @@ def run_demo(home: Path, image: Path, port: int) -> DemoState:
         )
 
         original = api.download(str(record["image_url"]))
+        preprocessed_url = str(record.get("preprocessed_url") or "")
+        preprocessed_bytes = api.download(preprocessed_url) if preprocessed_url else b""
         annotated_bytes = api.download(str(record["annotated_url"]))
         original_path = artifacts_dir / "uploaded_original.png"
+        preprocessed_path = artifacts_dir / "uploaded_preprocessed.png"
         annotated_path = artifacts_dir / "uploaded_annotated.png"
         original_path.write_bytes(original)
+        preprocessed_path.write_bytes(preprocessed_bytes)
         annotated_path.write_bytes(annotated_bytes)
-        state.artifacts.extend([str(original_path), str(annotated_path)])
+        state.artifacts.extend([str(original_path), str(preprocessed_path), str(annotated_path)])
+        state.check(
+            "可查看灰度纠偏后的预处理图",
+            preprocessed_url.endswith("/media/preprocessed")
+            and preprocessed_bytes.startswith(b"\x89PNG\r\n\x1a\n"),
+            f"预处理图地址 {preprocessed_url}，导出有效 PNG（{len(preprocessed_bytes)} 字节）",
+        )
         state.check(
             "可下载原图与标注图用于对照",
             original.startswith(b"\x89PNG\r\n\x1a\n")

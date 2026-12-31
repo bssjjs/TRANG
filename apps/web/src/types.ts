@@ -101,10 +101,44 @@ export interface RecognitionStats {
   [key: string]: unknown
 }
 
+export interface RecognitionDot {
+  index?: number
+  x?: number
+  y?: number
+  box?: number[]
+  confidence?: number | null
+  source?: string
+  status?: string
+  line?: number
+  column?: number
+  cell_index?: number
+  slot?: number
+  [key: string]: unknown
+}
+
+export interface RecognitionPreprocess {
+  width?: number
+  height?: number
+  skew_angle_deg?: number | null
+  deskew_applied?: boolean
+  [key: string]: unknown
+}
+
+export interface RecognitionDetection {
+  candidate_count?: number
+  detected_count?: number
+  confidence_threshold?: number
+  engine?: string
+  [key: string]: unknown
+}
+
 export interface RecognitionResult {
   tokens?: RecognitionToken[]
   lines?: RecognitionLine[]
   cells?: RecognitionCell[]
+  dots?: RecognitionDot[]
+  preprocess?: RecognitionPreprocess
+  detection?: RecognitionDetection
   stats?: RecognitionStats
   pinyin?: string
   text?: string
@@ -129,6 +163,8 @@ export interface RecognitionRecord {
   text?: string
   image_url?: string | null
   annotated_url?: string | null
+  preprocessed_url?: string | null
+  preprocessed_path?: string | null
   image_path?: string | null
   annotated_path?: string | null
   quality?: RecognitionQuality | null
