@@ -13,7 +13,7 @@
 | [experiments/external-web-diagnosis.md](experiments/external-web-diagnosis.md) | 85 张网络图片的盘点、20 张外部诊断集与小样本端到端诊断（探索性，不参与训练与正式测试） |
 | [experiments/clean-benchmark.md](experiments/clean-benchmark.md) | 自建 4 页干净合成盲文基准（有中文真值）的端到端 CER、盲符级诊断与完美检测上限（合成场景，不代表实拍准确率） |
 | [experiments/highres-val.md](experiments/highres-val.md) | DSBI 验证集上推理分辨率 1024/1280/1536 的扫描：提高推理分辨率未获支持（负结果） |
-| [acceptance-checklist.md](acceptance-checklist.md) | 阶段 7 最终人工验收清单：一键启动、八项核心功能步骤与预期、权限/异常边界、自动化验证结果、口径限制与问题记录表 |
+| [acceptance-checklist.md](acceptance-checklist.md) | 阶段 7 最终人工验收清单与验收记录（2026-12-31 通过）：一键启动、八项核心功能步骤与预期、权限/异常边界、自动化验证结果、口径限制与问题记录表 |
 | [progress.md](progress.md) | 阶段 0–7 的进度、验证记录与待办 |
 
 ## 阅读顺序
